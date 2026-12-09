@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#1f4e79">
+<title>순회점검 일정</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="title">순회점검 일정</div>
+  <div class="sub" id="sub">자료를 여는 중…</div>
+  <div class="net" id="net"></div>
+</header>
+
+<section id="lock" class="lock" hidden>
+  <p>일정 자료는 암호화되어 있습니다. 엑셀에서 정한 비밀번호를 입력하세요.</p>
+  <input id="pw" type="password" autocomplete="current-password" placeholder="비밀번호">
+  <label class="chk"><input id="remember" type="checkbox"> 이 기기에서 기억하기</label>
+  <button id="unlock" class="btn primary">열기</button>
+  <p class="err" id="lockErr"></p>
+</section>
+
+<main id="app" hidden>
+  <nav class="tabs">
+    <button data-view="day" class="on">일정</button>
+    <button data-view="all">전체 지점</button>
+    <button data-view="rec">점검기록</button>
+  </nav>
+  <section id="view-day">
+    <div class="dates" id="dates"></div>
+    <div id="day"></div>
+  </section>
+  <section id="view-all" hidden>
+    <input id="q" class="search" placeholder="지점명·주소 검색">
+    <div id="all"></div>
+  </section>
+  <section id="view-rec" hidden>
+    <p class="note">휴대폰에 저장된 기록입니다. [기록 내보내기]로 파일을 만든 뒤 엑셀 [휴대폰 기록 불러오기]로 반영하세요. 같은 기록은 두 번 들어가지 않습니다.</p>
+    <div class="row">
+      <button id="exportRec" class="btn primary">기록 내보내기(CSV)</button>
+      <button id="lockNow" class="btn">잠그기</button>
+    </div>
+    <div id="recs"></div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="recForm">
+    <h3 id="dlgTitle"></h3>
+    <label>방문일 <input name="date" type="date" required></label>
+    <div class="row">
+      <label>점검시작 <input name="start" type="time"></label>
+      <label>점검종료 <input name="end" type="time"></label>
+    </div>
+    <label>점검결과
+      <select name="result">
+        <option>이상 없음</option><option>지적사항 있음</option><option>점검 못 함</option>
+      </select>
+    </label>
+    <label>특이사항 <textarea name="memo" rows="4"></textarea></label>
+    <div class="row">
+      <button value="cancel" class="btn" formnovalidate>취소</button>
+      <button value="save" class="btn primary" id="saveRec">저장(방문 완료)</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
