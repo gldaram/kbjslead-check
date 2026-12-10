@@ -265,11 +265,13 @@
       const key = await deriveKey($("#pw").value, envelope);
       const data = await decryptWith(key, envelope);
       if ($("#remember").checked) await idb.set("key", { key, salt: envelope.salt });
-      $("#pw").value = ""; start(data);
+      $("#pw").value = ""; $("#pw").classList.add("masked"); $("#pwShow").textContent = "보기"; start(data);
     } catch { $("#lockErr").textContent = "비밀번호가 맞지 않거나 자료가 손상되었습니다."; }
     finally { $("#unlock").disabled = false; }
   };
   $("#pw").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#unlock").click(); });
+  // 입력칸은 계정 로그인으로 오인되지 않도록 type=password 대신 글자 가림(CSS)을 쓴다. 가림을 지원하지 않는 브라우저에서는 글자가 보인다.
+  $("#pwShow").onclick = () => { const m = $("#pw").classList.toggle("masked"); $("#pwShow").textContent = m ? "보기" : "가리기"; };
   $("#lockNow").onclick = async () => { await idb.del("key"); location.reload(); };
   document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
     document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
