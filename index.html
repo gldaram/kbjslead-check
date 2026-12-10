@@ -5,23 +5,38 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#1f4e79">
-<title>순회점검 일정</title>
+<meta name="description" content="경비지도사 순회점검 일정표(개인 업무용). 계정 로그인 페이지가 아니며, 입력한 비밀번호는 이 기기 안에서 일정 자료를 푸는 데만 쓰이고 외부로 전송되지 않습니다.">
+<title>순회점검 일정표 (개인 업무용)</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="top">
-  <div class="title">순회점검 일정</div>
+  <div class="title">순회점검 일정표</div>
   <div class="sub" id="sub">자료를 여는 중…</div>
   <div class="net" id="net"></div>
 </header>
 
 <section id="lock" class="lock" hidden>
-  <p>일정 자료는 암호화되어 있습니다. 엑셀에서 정한 비밀번호를 입력하세요.</p>
-  <input id="pw" type="password" autocomplete="current-password" placeholder="비밀번호">
+  <div class="about">
+    <h1>경비지도사 순회점검 일정표</h1>
+    <p>순회점검 대상 지점의 날짜별 방문 순서, 주소, 점검기록을 휴대폰에서 확인하는 <b>개인 업무용 화면</b>입니다.
+      엑셀 순회점검 관리 파일에서 만들어 올린 일정이며, 인터넷이 없어도 열 수 있습니다.</p>
+    <ul>
+      <li>이 화면은 어떤 서비스나 계정의 로그인 화면도 아닙니다.</li>
+      <li>일정 자료는 이 페이지 안에 암호화되어 있습니다. 아래 칸에는 엑셀에서 일정을 만들 때 정한 <b>일정 열람 비밀번호</b>를 넣습니다.</li>
+      <li>입력한 비밀번호는 이 기기 안에서 자료를 푸는 데만 쓰이며, 어떤 서버로도 전송되지 않습니다.</li>
+    </ul>
+  </div>
+  <label class="fld" for="pw">일정 열람 비밀번호</label>
+  <div class="pwrow">
+    <input id="pw" class="masked" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+      aria-label="일정 열람 비밀번호" placeholder="엑셀에서 정한 일정 비밀번호">
+    <button id="pwShow" class="btn" type="button">보기</button>
+  </div>
   <label class="chk"><input id="remember" type="checkbox"> 이 기기에서 기억하기</label>
-  <button id="unlock" class="btn primary">열기</button>
+  <button id="unlock" class="btn primary" type="button">일정 열기</button>
   <p class="err" id="lockErr"></p>
 </section>
 
@@ -69,6 +84,7 @@
     </div>
   </form>
 </dialog>
+<footer class="foot">개인 업무용 일정 화면 · 계정 로그인 페이지가 아닙니다 · 입력값은 외부로 전송되지 않습니다</footer>
 <div id="toast" class="toast" hidden></div>
 <script src="app.js"></script>
 </body>
