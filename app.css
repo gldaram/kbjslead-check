@@ -7,7 +7,14 @@ body { margin: 0; font-family: -apple-system, "Malgun Gothic", "Apple SD Gothic 
 .sub { font-size: 13px; opacity: .85; margin-top: 2px; }
 .net { font-size: 12px; margin-top: 2px; }
 .lock { padding: 24px 16px; display: grid; gap: 12px; max-width: 480px; margin: auto; }
-.lock input[type=password] { font-size: 18px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.about h1 { font-size: 19px; margin: 0 0 8px; color: var(--c); }
+.about p { margin: 0 0 8px; line-height: 1.55; font-size: 15px; }
+.about ul { margin: 0; padding-left: 18px; color: var(--sub); font-size: 14px; line-height: 1.55; }
+.fld { font-size: 14px; font-weight: 700; }
+.pwrow { display: flex; gap: 8px; }
+.pwrow input { flex: 1; min-width: 0; font-size: 18px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.masked { -webkit-text-security: disc; text-security: disc; }
+.foot { text-align: center; font-size: 12px; color: var(--sub); padding: 20px 16px 28px; }
 .chk { font-size: 14px; color: var(--sub); }
 .err { color: #b00020; min-height: 1em; }
 .tabs { display: flex; background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 64px; z-index: 4; }
