@@ -1,6 +1,6 @@
 /* 오프라인 저장: 화면 파일과 암호화된 일정 자료를 기기에 보관한다.
    일정 자료는 온라인이면 새로 받고(네트워크 우선), 끊기면 저장본을 쓴다. */
-const CACHE = "patrol-b18383d554f2";
+const CACHE = "patrol-47a7c127e400";
 const FILES = ["./", "index.html", "app.js", "app.css", "manifest.webmanifest", "icon.svg", "data.enc.json"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => {
