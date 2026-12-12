@@ -50,3 +50,14 @@ dialog input, dialog select, dialog textarea { font-size: 16px; padding: 8px; bo
 dialog h3 { margin: 0; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #222; color: #fff; padding: 10px 16px; border-radius: 20px; font-size: 14px; z-index: 10; max-width: 90vw; }
 .empty { padding: 24px 16px; color: var(--sub); }
+
+/* 일정 수정(2026-12-12) */
+.editbar { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 12px 0; }
+.editbar .meta { flex-basis: 100%; font-size: 13px; }
+.dates button.edited { border-color: var(--warn); }
+.dates button.on.edited { background: var(--warn); border-color: var(--warn); }
+.card.edit .row .btn { flex: 1; }
+.btn:disabled { opacity: .4; }
+.leg { padding: 2px 12px; }
+.nov { color: var(--warn); }
+.small { font-size: 12px; }
