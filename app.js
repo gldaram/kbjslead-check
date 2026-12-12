@@ -519,6 +519,20 @@
     return key;
   }
   function localStamp() { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().replace("T", " ").slice(0, 16); }
+  // 보내기(2026-12-12 수정): 안드로이드 공유 창은 JSON 형식을 받지 않거나, 계산이 길어 '누른 직후'가 지나면 거절함.
+  //  → 파일 형식을 text/plain(.json 이름 유지)으로, 거절되면 [공유 창 열기]/[파일로 저장] 선택 창을 띄움(새로 누르면 다시 허용됨)
+  let PENDING = null;
+  async function markSent(stamp) { EDIT.sent = true; EDIT.sentAt = stamp; await idb.set("edit", EDIT); renderDay(); }
+  async function trySend(how) {
+    const { file, name, stamp } = PENDING;
+    if (how === "save") {
+      saveFile(file, name); await markSent(stamp);
+      return toast(`${name} 을(를) 휴대폰 '다운로드' 폴더에 저장했습니다. 카카오톡 '나와의 채팅'에서 파일 첨부로 보내세요.`, 6000);
+    }
+    await navigator.share({ files: [file], title: name });
+    await markSent(stamp);
+    toast(name + " 을(를) 보냈습니다. PC 엑셀 [휴대폰 기록 불러오기]에서 이 파일을 고르세요.", 5000);
+  }
   async function sendEdit() {
     const changes = editChanges();
     if (!changes.length) return toast("보낼 수정이 없습니다.");
@@ -529,13 +543,23 @@
       const payload = { format: "patrol-plan-edit", v: 1, base: EDIT.base, sent_at: stamp, device: platform(), changes };
       const env = await encryptWith(key, payload);
       const name = `patrol_edit_${stamp.replace(/[-: ]/g, "").slice(0, 12)}.json`;   // 영문 파일명: 일부 브라우저가 한글 이름을 "download" 로 바꿈
-      const file = new File([JSON.stringify(env)], name, { type: "application/json" });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: name });
-      else saveFile(file, name);
-      EDIT.sent = true; EDIT.sentAt = stamp; await idb.set("edit", EDIT);
-      renderDay(); toast(name + " 을(를) 만들었습니다. PC 엑셀 [휴대폰 기록 불러오기]에서 이 파일을 고르세요.", 5000);
-    } catch (err) { if (err && err.name !== "AbortError") toast("보내기 실패: " + err.message); }
+      const file = new File([JSON.stringify(env)], name, { type: "text/plain" });
+      PENDING = { file, name, stamp };
+      const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+      if (!canShare) return trySend("save");
+      try { await trySend("share"); }
+      catch (err) {
+        if (err && err.name === "AbortError") return;   // 사용자가 공유 창을 닫음
+        $("#shareMsg").textContent = `파일(${name})은 준비됐습니다. 아래에서 보낼 방법을 골라 주세요.` + (err && err.message ? ` (참고: ${err.message})` : "");
+        $("#shareDlg").showModal();
+      }
+    } catch (err) { if (err && err.name !== "AbortError") toast("보내기 실패: " + (err.message || err)); }
   }
+  $("#shareOpen").onclick = async () => {
+    $("#shareDlg").close();
+    try { await trySend("share"); } catch (err) { if (err && err.name !== "AbortError") { toast("공유 창을 열지 못해 파일로 저장합니다."); await trySend("save"); } }
+  };
+  $("#shareSave").onclick = async () => { $("#shareDlg").close(); await trySend("save"); };
   window.PatrolNav.editChanges = editChanges;
   window.PatrolNav.dayLegs = (date) => dayLegs(DAYS.find((d) => d.date === date));
   async function dropEdit() {
