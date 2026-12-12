@@ -108,3 +108,8 @@ dialog h3 { margin: 0; }
 .sendbox .big { width: 100%; margin: 6px 0 8px; }
 .big.sendc { background: #f07c00; }
 .warnc { color: var(--warn); }
+
+/* 수정한 동선 지도(2026-12-12) */
+.legend i.lg-old { border-top: 4px solid #8a8f98; opacity: .6; }
+.btn.mini { padding: 3px 8px; font-size: 12px; margin-left: 4px; }
+#editMap { margin-top: 2px; }
