@@ -459,7 +459,11 @@
       h = `<div class="sendbox"><div class="sbt">PC로 보낼 수정 ${ch.length}일 ${EDIT.sent ? `<span class="badge">보냄 ${esc(EDIT.sentAt || "")}</span>` : '<span class="badge warn">아직 안 보냄</span>'}</div>
         ${old ? '<div class="small warnc">예전 일정에서 고친 내용입니다.</div>' : ""}
         <ul>${ch.map(changeLine).join("")}</ul>
-        <button class="big sendc" id="sendEdit"><span class="ic">⇪</span><span>수정한 ${ch.length}일 한 번에 PC로 보내기<small>카카오톡 '나와의 채팅'·메일 등으로 보내고, 엑셀 [휴대폰 기록 불러오기]에서 엽니다</small></span></button>
+        ${EDIT.sent ? `<div class="sentok"><b>✓ ${esc(EDIT.sentAt || "")} 보냄 · 휴대폰에서 할 일은 끝났습니다</b>
+          <ol><li>PC 엑셀 [휴대폰 기록 불러오기] → "찾았습니다" 창에서 [예]</li><li>변경 반영까지 자동 → 확인 창에서 [예]로 확정</li><li>이어서 [예]로 휴대폰 일정 만들기·올리기</li></ol>
+          <span class="small">새 일정이 올라오면 이 상자는 자동으로 사라집니다. 그 전에는 휴대폰 화면이 '고친 일정'으로 보입니다.</span></div>
+          <button class="btn" id="sendEdit">⇪ 다시 보내기(파일을 못 받았을 때)</button>`
+        : `<button class="big sendc" id="sendEdit"><span class="ic">⇪</span><span>수정한 ${ch.length}일 한 번에 PC로 보내기<small>공유 창에서 'Drive에 저장'(내 드라이브) → PC 엑셀 [휴대폰 기록 불러오기]가 자동으로 찾습니다</small></span></button>`}
         <div class="row"><button class="btn" id="editToggle">계속 수정</button><button class="btn" id="dropEdit">수정 취소</button></div></div>`;
     } else {
       h = `<button class="btn" id="editToggle">✎ 일정 수정</button>`;
@@ -527,7 +531,7 @@
     const { file, name, stamp } = PENDING;
     if (how === "save") {
       saveFile(file, name); await markSent(stamp);
-      return toast(`${name} 을(를) 휴대폰 '다운로드' 폴더에 저장했습니다. 카카오톡 '나와의 채팅'에서 파일 첨부로 보내세요.`, 6000);
+      return toast(`${name} 을(를) 휴대폰 '다운로드' 폴더에 저장했습니다. 구글 드라이브 앱에서 '업로드'로 내 드라이브에 올리세요(카카오톡 첨부도 됨).`, 6000);
     }
     await navigator.share({ files: [file], title: name });
     await markSent(stamp);
