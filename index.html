@@ -118,6 +118,15 @@
     </div>
   </form>
 </dialog>
+<dialog id="shareDlg">
+  <form method="dialog">
+    <h3>PC로 보내기</h3>
+    <p class="note" id="shareMsg"></p>
+    <button type="button" class="big sendc" id="shareOpen"><span class="ic">⇪</span><span>공유 창 열기<small>카카오톡 '나와의 채팅'·메일 등 고르기</small></span></button>
+    <button type="button" class="big mapc" id="shareSave"><span class="ic">⤓</span><span>휴대폰에 파일로 저장<small>다운로드 폴더에 저장 → 카카오톡에서 파일 첨부</small></span></button>
+    <button value="cancel" class="btn">닫기</button>
+  </form>
+</dialog>
 <footer class="foot">개인 업무용 일정 화면 · 계정 로그인 페이지가 아닙니다 · 입력값은 외부로 전송되지 않습니다</footer>
 <div id="toast" class="toast" hidden></div>
 <script src="leaflet.js"></script>
