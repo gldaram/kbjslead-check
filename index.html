@@ -10,6 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="leaflet.css">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -51,6 +52,12 @@
     <div class="dates" id="dates"></div>
     <div class="editbar" id="editbar"></div>
     <div id="day"></div>
+  </section>
+  <section id="view-map" hidden>
+    <div class="back"><button id="mapBack" class="btn">← 일정으로</button><span id="mapTitle"></span></div>
+    <div class="mapwrap"><div id="mapbox" class="mapbox"></div><div id="mapChip" class="chip"></div></div>
+    <div class="legend" id="mapLegend"></div>
+    <div class="list" id="mapList"></div>
   </section>
   <section id="view-all" hidden>
     <input id="q" class="search" placeholder="지점명·주소 검색">
@@ -112,6 +119,7 @@
 </dialog>
 <footer class="foot">개인 업무용 일정 화면 · 계정 로그인 페이지가 아닙니다 · 입력값은 외부로 전송되지 않습니다</footer>
 <div id="toast" class="toast" hidden></div>
+<script src="leaflet.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
