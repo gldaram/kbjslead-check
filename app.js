@@ -1,14 +1,16 @@
 /* 순회점검 일정 – 휴대폰 화면
    - 일정 자료(data.enc.json)는 비밀번호로 암호화되어 있고 이 화면에서만 풉니다(PBKDF2-SHA256 + AES-GCM).
    - 점검기록은 이 기기(IndexedDB)에만 저장되며, [기록 내보내기] CSV 로 엑셀에 옮깁니다.
-   - 길찾기는 네이버지도 앱 URL Scheme(nmap://)을 사용합니다. 경유지는 최대 5곳. */
+   - 길찾기는 네이버지도 앱 URL Scheme(nmap://)을 사용합니다. 경유지는 최대 5곳.
+   - 일정 수정(2026-12-12): 순서 바꾸기·다른 날로 옮기기는 이 기기에만 저장하고, [일정 보내기]로 암호화 파일을 만들어
+     엑셀 [휴대폰 기록 불러오기]로 옮깁니다. 엑셀에서 확인 후 [변경 반영]을 눌러야 일정이 바뀝니다. */
 (() => {
   "use strict";
   const $ = (s) => document.querySelector(s);
   const NMAP_PKG = "com.nhn.android.nmap";
   const APPSTORE = "http://itunes.apple.com/app/id311867728?mt=8";
   const MAX_WAY = 5;
-  let DATA = null, CUR = null, RECORDS = [], envelope = null;
+  let DATA = null, CUR = null, RECORDS = [], envelope = null, KEY = null, DAYS = [], EDIT = null, EDITING = false;
 
   // ---------- 저장소(IndexedDB, 실패하면 localStorage) ----------
   const idb = (() => {
@@ -52,11 +54,17 @@
   async function deriveKey(pw, env) {
     const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
     return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: b64(env.salt), iterations: env.iter },
-      base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   }
   async function decryptWith(key, env) {
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(env.iv) }, key, b64(env.ct));
     return JSON.parse(new TextDecoder().decode(pt));
+  }
+  const b64e = (u8) => { let t = ""; for (let i = 0; i < u8.length; i += 0x8000) t += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(t); };
+  async function encryptWith(key, obj) {   // 같은 비밀번호·소금값, 새 IV. PC(import_mobile_edit.py)가 풉니다.
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(obj))));
+    return { v: 1, kind: "patrol-plan-edit", kdf: "PBKDF2-SHA256", iter: envelope.iter, salt: envelope.salt, iv: b64e(iv), ct: b64e(ct) };
   }
   async function loadEnvelope() {
     const emb = document.getElementById("embedded-data");
@@ -136,37 +144,74 @@
     openNmap("route/car", segParams(seg));
   }
   // 점검·시험용: 화면 동작에는 쓰지 않음
-  window.PatrolNav = { navUrl, segParams, daySegments: (date) => daySegments(DATA.days.find((d) => d.date === date)) };
+  window.PatrolNav = { navUrl, segParams, daySegments: (date) => daySegments(DAYS.find((d) => d.date === date)) };
 
   // ---------- 완료 여부 ----------
   function doneOn(id, date) {
     return RECORDS.some((r) => r.vid === id && r.result !== "점검 못 함" && (!date || r.date === date)) || ((DATA.done[id] || []).some((d) => !date || d === date));
   }
 
+  // ---------- 구간 이동시간·거리(엑셀 이동시간 시트의 저장값만, 2026-12-12) ----------
+  const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분` : `${Math.round(m)}분`);
+  const fmtKm = (k) => (k == null ? "" : ` · ${k.toFixed(1)}km`);
+  function seg(a, b, fallback) {   // a·b = 코드. 저장값이 없으면 (수정 안 한 날만) 일정표 값, 그래도 없으면 null
+    const t = (DATA.travel || {})[a + ">" + b];
+    if (t) return { min: t[0], km: t[1] };
+    if (fallback && fallback.min !== "" && fallback.min != null && !isNaN(+fallback.min)) return { min: +fallback.min, km: fallback.km === "" || fallback.km == null || isNaN(+fallback.km) ? null : +fallback.km };
+    return null;
+  }
+  function dayLegs(day) {
+    const st = day.stops, L = { first: null, mid: [], last: null, sum: 0, km: 0, missing: 0, hasKm: true };
+    const add = (x) => { if (!x) { L.missing++; return x; } L.sum += x.min; if (x.km == null) L.hasKm = false; else L.km += x.km; return x; };
+    if (!st.length) return L;
+    L.first = day.from && day.from.code ? { label: day.from.name, v: add(seg(day.from.code, st[0].id)) } : { lodge: true };
+    for (let i = 0; i < st.length - 1; i++) L.mid.push(add(seg(st[i].id, st[i + 1].id, day.edited ? null : { min: st[i].next_min, km: st[i].next_km })));
+    L.last = day.lodging ? { lodge: true } : (day.to && day.to.code ? { label: day.to.name, v: add(seg(st[st.length - 1].id, day.to.code)) } : { label: (day.to || {}).name || "도착지", v: add(null) });
+    return L;
+  }
+  const legHtml = (v) => (v ? `${fmtMin(v.min)}${fmtKm(v.km)}` : '<span class="nov">이동시간 없음(PC에서 조회)</span>');
+  function legsSummary(L) {
+    if (!L.first) return "";
+    return `<br>하루 이동 합계 약 <b>${fmtMin(L.sum)}${L.hasKm ? ` · ${L.km.toFixed(1)}km` : ""}</b>${L.missing ? ` <span class="nov">(값 없는 구간 ${L.missing}개 제외)</span>` : ""}
+      <br><span class="small">저장된 조회값 기준 · 이동 여유 제외 · 실제 교통과 다를 수 있음</span>`;
+  }
+
   // ---------- 화면 ----------
   function renderDates() {
     const t = today();
-    $("#dates").innerHTML = DATA.days.map((d) => {
+    $("#dates").innerHTML = DAYS.map((d) => {
       const n = d.stops.filter((s) => doneOn(s.id, d.date)).length;
-      return `<button data-d="${d.date}" class="${d.date === CUR ? "on" : ""} ${d.date < t ? "past" : ""}">${fmtDate(d.date)} ${n}/${d.stops.length}</button>`;
+      return `<button data-d="${d.date}" class="${d.date === CUR ? "on" : ""} ${d.date < t ? "past" : ""} ${d.edited ? "edited" : ""}">${d.edited ? "✎" : ""}${fmtDate(d.date)} ${n}/${d.stops.length}</button>`;
     }).join("");
     $("#dates").querySelectorAll("button").forEach((b) => (b.onclick = () => { CUR = b.dataset.d; renderDay(); renderDates(); }));
     const on = $("#dates .on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
   }
+  function firstLegHtml(L) {
+    if (!L.first) return "";
+    return L.first.lodge ? '<div class="leg">숙박지에서 출발(숙박지 이동은 계산 안 함)</div>' : `<div class="leg">${esc(L.first.label)} 출발 ↓ ${legHtml(L.first.v)}</div>`;
+  }
+  function lastLegHtml(L) {
+    if (!L.last) return "";
+    return L.last.lodge ? '<div class="leg">↓ 숙박(숙박지 이동은 계산 안 함)</div>' : `<div class="leg">↓ ${legHtml(L.last.v)} → ${esc(L.last.label)} 도착</div>`;
+  }
   function renderDay() {
-    const day = DATA.days.find((d) => d.date === CUR);
+    renderEditBar();
+    const day = DAYS.find((d) => d.date === CUR);
     if (!day) { $("#day").innerHTML = '<p class="empty">일정이 없습니다.</p>'; return; }
-    const segs = daySegments(day);
+    if (EDITING) return renderDayEdit(day);
+    const segs = daySegments(day), L = dayLegs(day);
     let h = `<div class="dayhead"><h2>${fmtDate(day.date)} · ${esc(day.kind)}</h2>
       <div class="meta">출발: ${esc(day.from.name)} → ${day.lodging ? "숙박: " + esc(day.to.name) : "도착: " + esc(day.to.name)}
-      ${day.return ? `<br>안동 복귀 예정 <b>${esc(day.return)}</b>` : ""}${day.travel ? `<br>하루 이동 약 ${esc(day.travel)}분` : ""}
-      ${day.status && day.status !== "확정" ? `<br><span class="badge warn">${esc(day.status)}</span>` : ""}</div></div>`;
+      ${day.return ? `<br>안동 복귀 예정 <b>${esc(day.return)}</b>` : ""}${legsSummary(L)}
+      ${day.status && day.status !== "확정" ? `<br><span class="badge warn">${esc(day.status)}</span>` : ""}
+      ${day.edited ? '<br><span class="badge warn">휴대폰에서 수정함 · 시각은 엑셀에서 다시 계산</span>' : ""}</div></div>`;
     h += segs.map((s, k) => `<button class="btn primary wide" data-seg="${k}">하루 경로 네이버지도로 열기${segs.length > 1 ? ` (${k + 1}/${segs.length})` : ""}</button>`).join("");
+    h += firstLegHtml(L);
     day.stops.forEach((s, i) => {
       const dn = doneOn(s.id, day.date);
       h += `<div class="card ${dn ? "done" : ""}">
         <h3><span class="seq">${s.seq}</span>${esc(s.name)}${dn ? '<span class="badge">완료</span>' : ""}</h3>
-        <div><span class="time">${esc(s.start)}~${esc(s.end)}</span> 점검 · 도착 ${esc(s.arrive)}</div>
+        <div>${day.edited ? '<span class="meta">예정 시각 없음(엑셀에서 다시 계산)</span>' : `<span class="time">${esc(s.start)}~${esc(s.end)}</span> 점검 · 도착 ${esc(s.arrive)}`}</div>
         <div class="addr">${esc(s.address)}</div>
         <div class="row">
           <button class="btn" data-act="route" data-i="${i}">길찾기</button>
@@ -174,8 +219,9 @@
           <button class="btn" data-act="copy" data-i="${i}">주소 복사</button>
           <button class="btn primary" data-act="rec" data-i="${i}">${dn ? "기록 추가" : "완료·기록"}</button>
         </div></div>`;
-      if (s.next_min && i < day.stops.length - 1) h += `<div class="leg">↓ 이동 약 ${esc(s.next_min)}분</div>`;
+      if (i < day.stops.length - 1) h += `<div class="leg">↓ ${legHtml(L.mid[i])}</div>`;
     });
+    h += lastLegHtml(L);
     $("#day").innerHTML = h;
     $("#day").querySelectorAll("[data-seg]").forEach((b) => (b.onclick = () => openSegment(segs[+b.dataset.seg])));
     $("#day").querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => {
@@ -187,7 +233,7 @@
     const k = ($("#q").value || "").trim();
     const list = DATA.visits.filter((v) => v.active && (!k || (v.name + v.address).includes(k)));
     const when = {};
-    DATA.days.forEach((d) => d.stops.forEach((s) => (when[s.id] = d.date)));
+    DAYS.forEach((d) => d.stops.forEach((s) => (when[s.id] = d.date)));
     $("#all").innerHTML = list.map((v) => `<div class="card ${doneOn(v.id) ? "done" : ""}">
       <h3>${esc(v.name)}${doneOn(v.id) ? '<span class="badge">기록 있음</span>' : ""}</h3>
       <div class="meta">${when[v.id] ? "예정 " + fmtDate(when[v.id]) : "일정 없음"}</div>
@@ -204,7 +250,149 @@
       <div class="meta">${esc(r.date)} ${esc(r.start)}~${esc(r.end)} · ${esc(r.result)} ${r.exported ? '<span class="badge">내보냄</span>' : '<span class="badge warn">미전송</span>'}</div>
       <div class="addr">${esc(r.memo)}</div></div>`).join("") || '<p class="empty">아직 기록이 없습니다.</p>';
   }
-  function renderAllViews() { renderDates(); renderDay(); renderAll(); renderRecs(); }
+  function renderAllViews() { DAYS = viewDays(); renderDates(); renderDay(); renderAll(); renderRecs(); }
+
+  // ---------- 일정 수정(순서 바꾸기·다른 날로 옮기기) ----------
+  // EDIT = { build, base, orig: {날짜: [관리번호…]}, cur: {날짜: [관리번호…]}, sent, sentAt, changedAt }
+  // orig 는 처음 손댄 날의 원래 순서. 새 일정이 올라와도 보내지 않은 수정은 그대로 남아 보낼 수 있습니다.
+  const buildId = () => envelope.iv;
+  const sameArr = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  function stopIndex() { const m = {}; DATA.days.forEach((d) => d.stops.forEach((s) => (m[s.id] = { ...s, from: d.date }))); return m; }
+  function editChanges() {
+    if (!EDIT) return [];
+    return Object.keys(EDIT.cur).sort().filter((d) => !sameArr(EDIT.orig[d] || [], EDIT.cur[d]))
+      .map((d) => ({ date: d, before: EDIT.orig[d] || [], after: EDIT.cur[d] }));
+  }
+  function viewDays() {
+    if (!EDIT || EDIT.build !== buildId()) return DATA.days.map((d) => ({ ...d }));
+    const idx = stopIndex(), home = DATA.home;
+    const out = DATA.days.filter((d) => !(d.date in EDIT.cur)).map((d) => ({ ...d }));
+    for (const [date, ids] of Object.entries(EDIT.cur)) {
+      if (!ids.length) continue;
+      const base = DATA.days.find((d) => d.date === date);
+      const edited = !sameArr(EDIT.orig[date] || [], ids);
+      const stops = ids.filter((id) => idx[id]).map((id, i) => ({ ...idx[id], seq: i + 1 }));
+      out.push(base ? { ...base, stops, edited } : { date, kind: "", stops, lodging: false, from: { ...home, code: "HOME" }, to: { ...home, code: "HOME" }, return: "", travel: "", status: "새 날짜", edited: true });
+    }
+    return out.sort((a, b) => (a.date < b.date ? -1 : 1));
+  }
+  async function saveEdit() { if (EDIT) { EDIT.changedAt = new Date().toISOString(); EDIT.sent = false; } await idb.set("edit", EDIT); }
+  function ensureEdit() {
+    if (EDIT && EDIT.build === buildId()) return true;
+    if (EDIT && editChanges().length && !EDIT.sent) { toast("예전 일정에서 보내지 않은 수정이 있습니다. 먼저 보내거나 버리세요."); return false; }
+    EDIT = { build: buildId(), base: { label: DATA.label, version: DATA.version ?? "", generated_at: DATA.generated_at }, orig: {}, cur: {}, sent: false };
+    return true;
+  }
+  function touch(date) {
+    if (!(date in EDIT.cur)) {
+      const d = DATA.days.find((x) => x.date === date);
+      EDIT.orig[date] = d ? d.stops.map((s) => s.id) : [];
+      EDIT.cur[date] = [...EDIT.orig[date]];
+    }
+    return EDIT.cur[date];
+  }
+  // 방문 완료 지점(이 일정 기간 안에 기록이 있는 곳)은 옮기지 않음. PC(import_mobile_edit.py)도 같은 기준으로 다시 막습니다.
+  function isLocked(s) {
+    const lo = DATA.days[0].date, hi = DATA.days[DATA.days.length - 1].date, inR = (d) => d >= lo && d <= hi;
+    return RECORDS.some((r) => r.vid === s.id && r.result !== "점검 못 함" && inR(r.date)) || (DATA.done[s.id] || []).some(inR);
+  }
+  async function moveInDay(date, i, dir) {
+    if (!ensureEdit()) return;
+    const ids = touch(date), j = i + dir;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    await saveEdit(); renderAllViews();
+  }
+  async function moveToDay(id, from, to) {
+    if (!to || to === from) return;
+    if (!ensureEdit()) return;
+    const a = touch(from), b = touch(to);
+    a.splice(a.indexOf(id), 1); b.push(id);
+    await saveEdit(); renderAllViews(); toast(`${fmtDate(to)} 맨 끝으로 옮겼습니다.`);
+  }
+  function renderEditBar() {
+    const ch = editChanges(), old = EDIT && EDIT.build !== buildId();
+    const bar = $("#editbar");
+    let h = `<button class="btn ${EDITING ? "primary" : ""}" id="editToggle">${EDITING ? "수정 끝내기" : "일정 수정"}</button>`;
+    if (ch.length) {
+      h += `<button class="btn primary" id="sendEdit">일정 보내기 (${ch.length}일)</button><button class="btn" id="dropEdit">수정 취소</button>`;
+      h += `<div class="meta">${old ? "예전 일정에서 고친 내용입니다. " : ""}${EDIT.sent ? `<span class="badge">보냄 ${esc(EDIT.sentAt || "")}</span>` : '<span class="badge warn">보내지 않음</span>'} 엑셀에서 확인·[변경 반영]을 해야 일정이 바뀝니다.</div>`;
+    }
+    bar.innerHTML = h;
+    $("#editToggle").onclick = () => { EDITING = !EDITING; renderDay(); };
+    if (ch.length) { $("#sendEdit").onclick = sendEdit; $("#dropEdit").onclick = dropEdit; }
+  }
+  function renderDayEdit(day) {
+    const others = DAYS.filter((d) => d.date !== day.date), L = dayLegs(day);
+    let h = `<div class="dayhead"><h2>${fmtDate(day.date)} · 수정 중</h2>
+      <div class="meta">▲▼ 로 순서를 바꾸고, [다른 날로]로 옮깁니다. 방문 완료 지점은 바꿀 수 없습니다. 예정 시각은 엑셀에서 다시 계산합니다.${legsSummary(L)}</div></div>`;
+    h += firstLegHtml(L);
+    day.stops.forEach((s, i) => {
+      const lk = isLocked(s);
+      h += `<div class="card edit ${lk ? "done" : ""}"><h3><span class="seq">${i + 1}</span>${esc(s.name)}${lk ? '<span class="badge">완료 · 수정 불가</span>' : ""}</h3>
+        <div class="addr">${esc(s.address)}</div>
+        ${lk ? "" : `<div class="row">
+          <button class="btn" data-up="${i}" ${i === 0 ? "disabled" : ""}>▲ 위로</button>
+          <button class="btn" data-dn="${i}" ${i === day.stops.length - 1 ? "disabled" : ""}>▼ 아래로</button>
+          <button class="btn" data-mv="${i}">다른 날로</button></div>`}</div>`;
+      if (i < day.stops.length - 1) h += `<div class="leg">↓ ${legHtml(L.mid[i])}</div>`;
+    });
+    h += lastLegHtml(L);
+    $("#day").innerHTML = h;
+    $("#day").querySelectorAll("[data-up]").forEach((b) => (b.onclick = () => moveInDay(day.date, +b.dataset.up, -1)));
+    $("#day").querySelectorAll("[data-dn]").forEach((b) => (b.onclick = () => moveInDay(day.date, +b.dataset.dn, 1)));
+    $("#day").querySelectorAll("[data-mv]").forEach((b) => (b.onclick = () => {
+      const s = day.stops[+b.dataset.mv];
+      $("#mvTitle").textContent = s.name + " → 옮길 날";
+      $("#mvSel").innerHTML = '<option value="">날짜 선택</option>' + others.map((d) => `<option value="${d.date}">${fmtDate(d.date)} (${d.stops.length}곳)</option>`).join("");
+      $("#mvNew").value = "";
+      $("#mvForm").onsubmit = (e) => {
+        if (e.submitter && e.submitter.value !== "ok") return;
+        const to = $("#mvNew").value || $("#mvSel").value;
+        if (!to) { e.preventDefault(); return toast("날짜를 고르세요."); }
+        moveToDay(s.id, day.date, to);
+      };
+      $("#mvDlg").showModal();
+    }));
+  }
+  async function getEncKey() {   // 예전에 '기억하기'로 저장한 키는 풀기 전용이라 비밀번호를 한 번 더 받습니다
+    if (KEY && KEY.usages && KEY.usages.includes("encrypt")) return KEY;
+    const pw = await new Promise((res) => {
+      $("#pw2").value = ""; $("#pw2Err").textContent = "";
+      $("#pwForm").onsubmit = (e) => res(e.submitter && e.submitter.value === "ok" ? $("#pw2").value : null);
+      $("#pwDlg").showModal();
+    });
+    if (!pw) return null;
+    const key = await deriveKey(pw, envelope);
+    try { await decryptWith(key, envelope); } catch { toast("비밀번호가 맞지 않습니다."); return null; }
+    KEY = key;
+    if (await idb.get("key")) await idb.set("key", { key, salt: envelope.salt });
+    return key;
+  }
+  function localStamp() { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().replace("T", " ").slice(0, 16); }
+  async function sendEdit() {
+    const changes = editChanges();
+    if (!changes.length) return toast("보낼 수정이 없습니다.");
+    try {
+      const key = await getEncKey();
+      if (!key) return;
+      const stamp = localStamp();
+      const payload = { format: "patrol-plan-edit", v: 1, base: EDIT.base, sent_at: stamp, device: platform(), changes };
+      const env = await encryptWith(key, payload);
+      const name = `patrol_edit_${stamp.replace(/[-: ]/g, "").slice(0, 12)}.json`;   // 영문 파일명: 일부 브라우저가 한글 이름을 "download" 로 바꿈
+      const file = new File([JSON.stringify(env)], name, { type: "application/json" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: name });
+      else saveFile(file, name);
+      EDIT.sent = true; EDIT.sentAt = stamp; await idb.set("edit", EDIT);
+      renderDay(); toast(name + " 을(를) 만들었습니다. PC 엑셀 [휴대폰 기록 불러오기]에서 이 파일을 고르세요.", 5000);
+    } catch (err) { if (err && err.name !== "AbortError") toast("보내기 실패: " + err.message); }
+  }
+  window.PatrolNav.editChanges = editChanges;
+  window.PatrolNav.dayLegs = (date) => dayLegs(DAYS.find((d) => d.date === date));
+  async function dropEdit() {
+    if (!confirm(EDIT.sent ? "수정 내용을 지우고 받은 일정으로 되돌릴까요?" : "아직 보내지 않은 수정입니다. 지우고 받은 일정으로 되돌릴까요?")) return;
+    EDIT = null; await idb.del("edit"); EDITING = false; renderAllViews();
+  }
 
   // ---------- 점검기록 ----------
   let recTarget = null;
@@ -224,6 +412,10 @@
     await idb.putRecord(r); RECORDS.push(r);
     toast("저장했습니다. 엑셀로 옮기려면 [점검기록 → 기록 내보내기]"); renderAllViews();
   });
+  function saveFile(file, name) {   // 공유 창이 없는 브라우저: 다운로드 폴더에 저장
+    const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.style.display = "none";
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+  }
   function csvCell(s) { s = String(s ?? ""); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
   function recordsCsv() {
     const head = ["기록ID", "관리번호", "표시명(원문)", "방문일", "점검시작", "점검종료", "점검결과", "특이사항", "일정버전", "입력일시", "입력경로"];
@@ -239,7 +431,7 @@
     const file = new File([text], name, { type: "text/csv" });
     try {
       if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: name });
-      else { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+      else saveFile(file, name);
       for (const r of RECORDS) { r.exported = true; await idb.putRecord(r); }
       renderRecs(); toast(name + " 을(를) 만들었습니다.");
     } catch (err) { if (err && err.name !== "AbortError") toast("내보내기 실패: " + err.message); }
@@ -248,22 +440,24 @@
   // ---------- 시작 ----------
   function start(data) {
     DATA = data;
+    DAYS = viewDays();
     $("#lock").hidden = true; $("#app").hidden = false;
     $("#sub").textContent = `${data.label} · ${data.days.length}일 · 만든 시각 ${data.generated_at}`;
     const t = today();
-    CUR = (data.days.find((d) => d.date >= t) || data.days[data.days.length - 1] || {}).date;
+    CUR = (DAYS.find((d) => d.date >= t) || DAYS[DAYS.length - 1] || {}).date;
     renderAllViews();
   }
   async function tryRemembered() {
     const saved = await idb.get("key");
     if (!saved || saved.salt !== envelope.salt) return false;
-    try { start(await decryptWith(saved.key, envelope)); return true; } catch { await idb.del("key"); return false; }
+    try { const d = await decryptWith(saved.key, envelope); KEY = saved.key; start(d); return true; } catch { await idb.del("key"); return false; }
   }
   $("#unlock").onclick = async () => {
     $("#lockErr").textContent = ""; $("#unlock").disabled = true;
     try {
       const key = await deriveKey($("#pw").value, envelope);
       const data = await decryptWith(key, envelope);
+      KEY = key;
       if ($("#remember").checked) await idb.set("key", { key, salt: envelope.salt });
       $("#pw").value = ""; $("#pw").classList.add("masked"); $("#pwShow").textContent = "보기"; start(data);
     } catch { $("#lockErr").textContent = "비밀번호가 맞지 않거나 자료가 손상되었습니다."; }
@@ -288,6 +482,7 @@
     }
     try { envelope = await loadEnvelope(); } catch (e) { $("#sub").textContent = e.message + " – 처음 한 번은 인터넷 연결이 필요합니다."; return; }
     RECORDS = (await idb.allRecords()) || [];
+    EDIT = (await idb.get("edit")) || null;
     if (!(await tryRemembered())) { $("#lock").hidden = false; $("#sub").textContent = "잠김"; $("#pw").focus(); }
   })();
 })();
