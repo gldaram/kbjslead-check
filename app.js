@@ -220,9 +220,11 @@
     if (!day) return;
     $("#view-day").hidden = true; $("#view-map").hidden = false; $(".tabs").hidden = true;
     const L = dayLegs(day), P = mapPoints(day), lines = mapLines(P), nStraight = lines.filter((x) => !x.road).length;
-    $("#mapTitle").textContent = `${fmtDate(day.date)} · 전체 동선`;
+    const od = day.edited ? DATA.days.find((d) => d.date === day.date) : null;   // 수정 전(받은 일정) 동선
+    const before = od ? mapLines(mapPoints(od)) : [];
+    $("#mapTitle").textContent = `${fmtDate(day.date)} · ${day.edited ? "수정한 동선" : "전체 동선"}`;
     $("#mapChip").innerHTML = `${day.stops.length}곳${L.first ? ` · 약 ${fmtMin(L.sum)}${L.hasKm ? ` · ${L.km.toFixed(1)}km` : ""}` : ""}`;
-    $("#mapLegend").innerHTML = `<span><i class="lg-road"></i>실제 도로 경로</span>${nStraight ? `<span><i class="lg-str"></i>경로 없음(직선 ${nStraight}구간)</span>` : ""}<span>번호 = 방문 순서</span>`;
+    $("#mapLegend").innerHTML = `<span><i class="lg-road"></i>실제 도로 경로</span>${nStraight ? `<span><i class="lg-str"></i>경로 없음(직선 ${nStraight}구간)</span>` : ""}${before.length ? '<span><i class="lg-old"></i>수정 전</span>' : ""}<span>번호 = ${day.edited ? "수정 후 " : ""}방문 순서</span>`;
     let h = "";
     day.stops.forEach((s, i) => {
       const v = i === 0 ? (L.first && L.first.v) : L.mid[i - 1];
@@ -230,7 +232,7 @@
     });
     $("#mapList").innerHTML = h;
     $("#mapList").querySelectorAll(".li").forEach((x) => (x.onclick = () => focusStop(+x.dataset.i)));
-    drawMap(P, lines, day);
+    drawMap(P, lines, day, before);
     if (focus != null) focusStop(focus);
     window.scrollTo(0, 0);
   }
@@ -244,7 +246,7 @@
     if (p.kind !== "stop") return `<b>${p.kind === "start" ? "출발" : "도착"}</b> ${esc(p.name)}`;
     return `<b>${p.n}. ${esc(p.name)}</b><br><span class="small">${esc(p.s.address || "")}</span><br><button class="btn bn pop" data-route="${p.i}">N 이 지점 길찾기</button>`;
   }
-  function drawMap(P, lines, day) {
+  function drawMap(P, lines, day, before = []) {
     const box = $("#mapbox");
     $("#view-map").dataset.date = day.date;
     if (LMAP) { LMAP.remove(); LMAP = null; }
@@ -257,7 +259,8 @@
         let tileErr = 0, tileOk = 0;
         const t = window.L.tileLayer(OSM_URL, { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> 기여자' }).addTo(m);
         t.on("tileload", () => tileOk++);
-        t.on("tileerror", () => { if (++tileErr >= 6 && !tileOk) { closeLeaflet(); drawSvg(box, P, lines, bindPop, "바탕 지도를 받지 못해 그림으로 표시합니다."); } });
+        t.on("tileerror", () => { if (++tileErr >= 6 && !tileOk) { closeLeaflet(); drawSvg(box, P, lines, bindPop, "바탕 지도를 받지 못해 그림으로 표시합니다.", before); } });
+        before.forEach((ln) => window.L.polyline(ln.pts, { color: "#8a8f98", weight: 4, opacity: 0.55, dashArray: ln.road ? null : "4 6" }).addTo(m));
         lines.forEach((ln) => window.L.polyline(ln.pts, ln.road ? { color: "#5b3fb5", weight: 5, opacity: 0.75 } : { color: "#5b3fb5", weight: 3, opacity: 0.7, dashArray: "6 8" }).addTo(m));
         const mk = P.map((p) => {
           const lab = p.kind === "start" ? "출" : p.kind === "end" ? "도" : p.n;
@@ -266,7 +269,7 @@
           x.on("popupopen", (e) => bindPop(e.popup.getElement()));
           return x;
         });
-        const all = lines.flatMap((x) => x.pts).concat(P.map((p) => [p.lat, p.lng]));
+        const all = lines.concat(before).flatMap((x) => x.pts).concat(P.map((p) => [p.lat, p.lng]));
         m.fitBounds(all, { padding: [24, 24] });
         LMAP = m;
         FOCUS = (i) => { const k = P.findIndex((p) => p.kind === "stop" && p.i === i); if (k >= 0) { m.setView([P[k].lat, P[k].lng], Math.max(m.getZoom(), 14)); mk[k].openPopup(); } };
@@ -274,11 +277,11 @@
         return;
       } catch (e) { /* 아래 그림으로 */ }
     }
-    drawSvg(box, P, lines, bindPop, navigator.onLine ? "" : "오프라인: 바탕 지도 없이 그림으로 표시합니다.");
+    drawSvg(box, P, lines, bindPop, navigator.onLine ? "" : "오프라인: 바탕 지도 없이 그림으로 표시합니다.", before);
   }
   // 좌표만으로 그린 그림(바탕 지도 없음, 인터넷 불필요)
-  function drawSvg(box, P, lines, bindPop, msg) {
-    const all = lines.flatMap((x) => x.pts).concat(P.map((p) => [p.lat, p.lng]));
+  function drawSvg(box, P, lines, bindPop, msg, before = []) {
+    const all = lines.concat(before).flatMap((x) => x.pts).concat(P.map((p) => [p.lat, p.lng]));
     const la = all.map((q) => q[0]), ln = all.map((q) => q[1]);
     const c = Math.cos(((Math.min(...la) + Math.max(...la)) / 2) * Math.PI / 180);
     const W = box.clientWidth || 360, H = box.clientHeight || 330, pad = 28;
@@ -286,6 +289,7 @@
     const k = Math.min((W - 2 * pad) / w, (H - 2 * pad) / h), ox = (W - w * k) / 2, oy = (H - h * k) / 2;
     const X = (q) => (ox + (q[1] - Math.min(...ln)) * c * k).toFixed(1), Y = (q) => (H - oy - (q[0] - Math.min(...la)) * k).toFixed(1);
     let s = `<svg width="100%" height="100%" viewBox="0 0 ${W} ${H}">`;
+    before.forEach((x) => (s += `<polyline fill="none" stroke="#8a8f98" stroke-opacity=".55" stroke-width="3.5" points="${x.pts.map((q) => X(q) + "," + Y(q)).join(" ")}"/>`));
     lines.forEach((x) => (s += `<polyline fill="none" stroke="#5b3fb5" stroke-opacity=".75" stroke-width="${x.road ? 4 : 2.5}" ${x.road ? "" : 'stroke-dasharray="6 8"'} points="${x.pts.map((q) => X(q) + "," + Y(q)).join(" ")}"/>`));
     P.forEach((p, i) => {
       const lab = p.kind === "start" ? "출" : p.kind === "end" ? "도" : p.n, q = [p.lat, p.lng];
@@ -442,7 +446,7 @@
     if (out) parts.push(`${out}곳 나감`);
     const sameSet = c.after.filter((v) => c.before.includes(v)), oldOrder = c.before.filter((v) => c.after.includes(v));
     if (!sameArr(sameSet, oldOrder)) parts.push("순서 변경");
-    return `<li><b>${fmtDate(c.date)}</b> ${c.before.length}곳 → ${c.after.length}곳 · ${parts.join(", ") || "변경"}</li>`;
+    return `<li><b>${fmtDate(c.date)}</b> ${c.before.length}곳 → ${c.after.length}곳 · ${parts.join(", ") || "변경"} <button class="btn bm mini" data-mapd="${c.date}">◎ 지도</button></li>`;
   }
   function renderEditBar() {
     const ch = editChanges(), old = EDIT && EDIT.build !== buildId();
@@ -463,11 +467,13 @@
     bar.innerHTML = h;
     $("#editToggle").onclick = () => { EDITING = !EDITING; renderDay(); };
     if (!EDITING && ch.length) { $("#sendEdit").onclick = sendEdit; $("#dropEdit").onclick = dropEdit; }
+    bar.querySelectorAll("[data-mapd]").forEach((b) => (b.onclick = () => openDayMap(b.dataset.mapd)));
   }
   function renderDayEdit(day) {
     const others = DAYS.filter((d) => d.date !== day.date), L = dayLegs(day);
     let h = `<div class="dayhead"><h2>${fmtDate(day.date)} · 수정 중</h2>
-      <div class="meta">▲▼ 로 순서를 바꾸고, [다른 날로]로 옮깁니다. 방문 완료 지점은 바꿀 수 없습니다. 예정 시각은 엑셀에서 다시 계산합니다.${legsSummary(L)}</div></div>`;
+      <div class="meta">▲▼ 로 순서를 바꾸고, [다른 날로]로 옮깁니다. 방문 완료 지점은 바꿀 수 없습니다. 예정 시각은 엑셀에서 다시 계산합니다.${legsSummary(L)}</div></div>
+      <button class="big mapc" id="editMap"><span class="ic">◎</span><span>고친 동선 지도로 보기<small>수정 후 순서대로 번호·선 표시${day.edited ? " · 회색 = 수정 전" : ""}</small></span></button>`;
     h += firstLegHtml(L);
     day.stops.forEach((s, i) => {
       const lk = isLocked(s);
@@ -481,6 +487,7 @@
     });
     h += lastLegHtml(L);
     $("#day").innerHTML = h;
+    $("#editMap").onclick = () => openDayMap(day.date);
     $("#day").querySelectorAll("[data-up]").forEach((b) => (b.onclick = () => moveInDay(day.date, +b.dataset.up, -1)));
     $("#day").querySelectorAll("[data-dn]").forEach((b) => (b.onclick = () => moveInDay(day.date, +b.dataset.dn, 1)));
     $("#day").querySelectorAll("[data-mv]").forEach((b) => (b.onclick = () => {
