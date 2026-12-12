@@ -236,7 +236,7 @@
   }
   function closeDayMap() {
     if (LMAP) { LMAP.remove(); LMAP = null; }
-    $("#view-map").hidden = true; $("#view-day").hidden = false; $(".tabs").hidden = false;
+    $("#view-map").hidden = true; $("#view-day").hidden = false; $(".tabs").hidden = false; window.scrollTo(0, 0);
   }
   let FOCUS = null;
   function focusStop(i) { if (FOCUS) FOCUS(i); }
@@ -434,17 +434,35 @@
     a.splice(a.indexOf(id), 1); b.push(id);
     await saveEdit(); renderAllViews(); toast(`${fmtDate(to)} 맨 끝으로 옮겼습니다.`);
   }
+  // 수정 흐름(2026-12-12 사용자 요청): 여러 날을 다 고친 뒤 [수정 끝내기] → 고친 날 전체를 한 번에 PC로 보내기
+  function changeLine(c, idx) {
+    const inn = c.after.filter((v) => !c.before.includes(v)).length, out = c.before.filter((v) => !c.after.includes(v)).length;
+    const parts = [];
+    if (inn) parts.push(`${inn}곳 들어옴`);
+    if (out) parts.push(`${out}곳 나감`);
+    const sameSet = c.after.filter((v) => c.before.includes(v)), oldOrder = c.before.filter((v) => c.after.includes(v));
+    if (!sameArr(sameSet, oldOrder)) parts.push("순서 변경");
+    return `<li><b>${fmtDate(c.date)}</b> ${c.before.length}곳 → ${c.after.length}곳 · ${parts.join(", ") || "변경"}</li>`;
+  }
   function renderEditBar() {
     const ch = editChanges(), old = EDIT && EDIT.build !== buildId();
     const bar = $("#editbar");
-    let h = `<button class="btn ${EDITING ? "primary" : ""}" id="editToggle">${EDITING ? "수정 끝내기" : "일정 수정"}</button>`;
-    if (ch.length) {
-      h += `<button class="btn primary" id="sendEdit">일정 보내기 (${ch.length}일)</button><button class="btn" id="dropEdit">수정 취소</button>`;
-      h += `<div class="meta">${old ? "예전 일정에서 고친 내용입니다. " : ""}${EDIT.sent ? `<span class="badge">보냄 ${esc(EDIT.sentAt || "")}</span>` : '<span class="badge warn">보내지 않음</span>'} 엑셀에서 확인·[변경 반영]을 해야 일정이 바뀝니다.</div>`;
+    let h;
+    if (EDITING) {
+      h = `<div class="editing"><b>✎ 수정 중</b> · 고친 날 ${ch.length}일<br><span class="small">날짜를 바꿔 가며 모두 고친 뒤 [수정 끝내기]를 누르면 한 번에 보낼 수 있습니다.</span></div>
+        <button class="btn primary" id="editToggle">수정 끝내기</button>`;
+    } else if (ch.length) {
+      h = `<div class="sendbox"><div class="sbt">PC로 보낼 수정 ${ch.length}일 ${EDIT.sent ? `<span class="badge">보냄 ${esc(EDIT.sentAt || "")}</span>` : '<span class="badge warn">아직 안 보냄</span>'}</div>
+        ${old ? '<div class="small warnc">예전 일정에서 고친 내용입니다.</div>' : ""}
+        <ul>${ch.map(changeLine).join("")}</ul>
+        <button class="big sendc" id="sendEdit"><span class="ic">⇪</span><span>수정한 ${ch.length}일 한 번에 PC로 보내기<small>카카오톡 '나와의 채팅'·메일 등으로 보내고, 엑셀 [휴대폰 기록 불러오기]에서 엽니다</small></span></button>
+        <div class="row"><button class="btn" id="editToggle">계속 수정</button><button class="btn" id="dropEdit">수정 취소</button></div></div>`;
+    } else {
+      h = `<button class="btn" id="editToggle">✎ 일정 수정</button>`;
     }
     bar.innerHTML = h;
     $("#editToggle").onclick = () => { EDITING = !EDITING; renderDay(); };
-    if (ch.length) { $("#sendEdit").onclick = sendEdit; $("#dropEdit").onclick = dropEdit; }
+    if (!EDITING && ch.length) { $("#sendEdit").onclick = sendEdit; $("#dropEdit").onclick = dropEdit; }
   }
   function renderDayEdit(day) {
     const others = DAYS.filter((d) => d.date !== day.date), L = dayLegs(day);
@@ -597,6 +615,7 @@
   }));
   $("#q").addEventListener("input", renderAll);
   $("#mapBack").onclick = closeDayMap;
+  $("#mapBack2").onclick = closeDayMap;
   addEventListener("online", netState); addEventListener("offline", netState);
 
   (async () => {
@@ -608,6 +627,8 @@
     try { envelope = await loadEnvelope(); } catch (e) { $("#sub").textContent = e.message + " – 처음 한 번은 인터넷 연결이 필요합니다."; return; }
     RECORDS = (await idb.allRecords()) || [];
     EDIT = (await idb.get("edit")) || null;
+    // 이미 보낸 수정은 새 일정이 올라오면 자동으로 정리(PC에서 반영된 새 일정이 기준이 됨)
+    if (EDIT && envelope && EDIT.build !== envelope.iv && EDIT.sent) { EDIT = null; await idb.del("edit"); }
     if (!(await tryRemembered())) { $("#lock").hidden = false; $("#sub").textContent = "잠김"; $("#pw").focus(); }
   })();
 })();
