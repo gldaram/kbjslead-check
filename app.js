@@ -186,6 +186,120 @@
     $("#dates").querySelectorAll("button").forEach((b) => (b.onclick = () => { CUR = b.dataset.d; renderDay(); renderDates(); }));
     const on = $("#dates .on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
   }
+  // 네이버지도 구간 버튼 이름: ① 출발 ~ 5번, ② 5번 ~ 도착 (daySegments 와 같은 나눔)
+  function segLabels(day) {
+    const n = day.stops.length, hasTo = !day.lodging && okLL(day.to), last = n + (hasTo ? 1 : 0), out = [];
+    const nm = (j) => (j === 0 ? "출발" : j > n ? "도착" : j + "번");
+    let i = 0;
+    while (i < last) { const e = Math.min(i + MAX_WAY + 1, last); out.push(`${nm(i)} ~ ${nm(e)}`); i = e; }
+    return out;
+  }
+
+  // ---------- 하루 전체 동선 지도(2026-12-12) ----------
+  // 바탕: 오픈스트리트맵(키 없음, 인터넷 필요). 인터넷이 없거나 바탕을 못 받으면 좌표만으로 그린 그림.
+  // 선: PC가 넣어 준 실제 도로 모양(paths). 없는 구간(휴대폰에서 새로 생긴 순서 등)은 점선 직선.
+  const OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  let LMAP = null;
+  function mapPoints(day) {
+    const P = [];
+    if (day.from && day.from.code && okLL(day.from)) P.push({ kind: "start", code: day.from.code, name: day.from.name, lat: day.from.lat, lng: day.from.lng });
+    day.stops.forEach((s, i) => { if (okLL(s)) P.push({ kind: "stop", n: i + 1, i, code: s.id, name: s.name, lat: s.lat, lng: s.lng, s }); });
+    if (!day.lodging && day.to && day.to.code && okLL(day.to)) P.push({ kind: "end", code: day.to.code, name: day.to.name, lat: day.to.lat, lng: day.to.lng });
+    return P;
+  }
+  function mapLines(P) {
+    const out = [];
+    for (let k = 0; k < P.length - 1; k++) {
+      const a = P[k], b = P[k + 1], road = (DATA.paths || {})[a.code + ">" + b.code];
+      out.push(road ? { road: true, pts: road } : { road: false, pts: [[a.lat, a.lng], [b.lat, b.lng]] });
+    }
+    return out;
+  }
+  function openDayMap(date, focus) {
+    const day = DAYS.find((d) => d.date === date);
+    if (!day) return;
+    $("#view-day").hidden = true; $("#view-map").hidden = false; $(".tabs").hidden = true;
+    const L = dayLegs(day), P = mapPoints(day), lines = mapLines(P), nStraight = lines.filter((x) => !x.road).length;
+    $("#mapTitle").textContent = `${fmtDate(day.date)} · 전체 동선`;
+    $("#mapChip").innerHTML = `${day.stops.length}곳${L.first ? ` · 약 ${fmtMin(L.sum)}${L.hasKm ? ` · ${L.km.toFixed(1)}km` : ""}` : ""}`;
+    $("#mapLegend").innerHTML = `<span><i class="lg-road"></i>실제 도로 경로</span>${nStraight ? `<span><i class="lg-str"></i>경로 없음(직선 ${nStraight}구간)</span>` : ""}<span>번호 = 방문 순서</span>`;
+    let h = "";
+    day.stops.forEach((s, i) => {
+      const v = i === 0 ? (L.first && L.first.v) : L.mid[i - 1];
+      h += `<div class="li" data-i="${i}"><span class="seq">${i + 1}</span><span class="nm">${esc(s.name)}</span><span class="m">${i === 0 ? (day.edited ? "" : esc(s.arrive ? s.arrive + " 도착" : "")) : (v ? "↑ " + fmtMin(v.min) + fmtKm(v.km) : "")}</span></div>`;
+    });
+    $("#mapList").innerHTML = h;
+    $("#mapList").querySelectorAll(".li").forEach((x) => (x.onclick = () => focusStop(+x.dataset.i)));
+    drawMap(P, lines, day);
+    if (focus != null) focusStop(focus);
+    window.scrollTo(0, 0);
+  }
+  function closeDayMap() {
+    if (LMAP) { LMAP.remove(); LMAP = null; }
+    $("#view-map").hidden = true; $("#view-day").hidden = false; $(".tabs").hidden = false;
+  }
+  let FOCUS = null;
+  function focusStop(i) { if (FOCUS) FOCUS(i); }
+  function popupHtml(p) {
+    if (p.kind !== "stop") return `<b>${p.kind === "start" ? "출발" : "도착"}</b> ${esc(p.name)}`;
+    return `<b>${p.n}. ${esc(p.name)}</b><br><span class="small">${esc(p.s.address || "")}</span><br><button class="btn bn pop" data-route="${p.i}">N 이 지점 길찾기</button>`;
+  }
+  function drawMap(P, lines, day) {
+    const box = $("#mapbox");
+    $("#view-map").dataset.date = day.date;
+    if (LMAP) { LMAP.remove(); LMAP = null; }
+    box.innerHTML = "";
+    const bindPop = (root) => root.querySelectorAll("[data-route]").forEach((b) => (b.onclick = () => routeTo(day.stops[+b.dataset.route])));
+    if (!P.length) { box.innerHTML = '<p class="empty">좌표가 있는 지점이 없습니다.</p>'; FOCUS = null; return; }
+    if (window.L && navigator.onLine) {
+      try {
+        const m = window.L.map(box, { zoomControl: true, attributionControl: true });
+        let tileErr = 0, tileOk = 0;
+        const t = window.L.tileLayer(OSM_URL, { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> 기여자' }).addTo(m);
+        t.on("tileload", () => tileOk++);
+        t.on("tileerror", () => { if (++tileErr >= 6 && !tileOk) { closeLeaflet(); drawSvg(box, P, lines, bindPop, "바탕 지도를 받지 못해 그림으로 표시합니다."); } });
+        lines.forEach((ln) => window.L.polyline(ln.pts, ln.road ? { color: "#5b3fb5", weight: 5, opacity: 0.75 } : { color: "#5b3fb5", weight: 3, opacity: 0.7, dashArray: "6 8" }).addTo(m));
+        const mk = P.map((p) => {
+          const lab = p.kind === "start" ? "출" : p.kind === "end" ? "도" : p.n;
+          const icon = window.L.divIcon({ className: "", html: `<div class="pin ${p.kind}">${lab}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
+          const x = window.L.marker([p.lat, p.lng], { icon, zIndexOffset: p.kind === "stop" ? 100 : 0 }).addTo(m).bindPopup(popupHtml(p));
+          x.on("popupopen", (e) => bindPop(e.popup.getElement()));
+          return x;
+        });
+        const all = lines.flatMap((x) => x.pts).concat(P.map((p) => [p.lat, p.lng]));
+        m.fitBounds(all, { padding: [24, 24] });
+        LMAP = m;
+        FOCUS = (i) => { const k = P.findIndex((p) => p.kind === "stop" && p.i === i); if (k >= 0) { m.setView([P[k].lat, P[k].lng], Math.max(m.getZoom(), 14)); mk[k].openPopup(); } };
+        function closeLeaflet() { if (LMAP) { LMAP.remove(); LMAP = null; } }
+        return;
+      } catch (e) { /* 아래 그림으로 */ }
+    }
+    drawSvg(box, P, lines, bindPop, navigator.onLine ? "" : "오프라인: 바탕 지도 없이 그림으로 표시합니다.");
+  }
+  // 좌표만으로 그린 그림(바탕 지도 없음, 인터넷 불필요)
+  function drawSvg(box, P, lines, bindPop, msg) {
+    const all = lines.flatMap((x) => x.pts).concat(P.map((p) => [p.lat, p.lng]));
+    const la = all.map((q) => q[0]), ln = all.map((q) => q[1]);
+    const c = Math.cos(((Math.min(...la) + Math.max(...la)) / 2) * Math.PI / 180);
+    const W = box.clientWidth || 360, H = box.clientHeight || 330, pad = 28;
+    const w = Math.max((Math.max(...ln) - Math.min(...ln)) * c, 1e-4), h = Math.max(Math.max(...la) - Math.min(...la), 1e-4);
+    const k = Math.min((W - 2 * pad) / w, (H - 2 * pad) / h), ox = (W - w * k) / 2, oy = (H - h * k) / 2;
+    const X = (q) => (ox + (q[1] - Math.min(...ln)) * c * k).toFixed(1), Y = (q) => (H - oy - (q[0] - Math.min(...la)) * k).toFixed(1);
+    let s = `<svg width="100%" height="100%" viewBox="0 0 ${W} ${H}">`;
+    lines.forEach((x) => (s += `<polyline fill="none" stroke="#5b3fb5" stroke-opacity=".75" stroke-width="${x.road ? 4 : 2.5}" ${x.road ? "" : 'stroke-dasharray="6 8"'} points="${x.pts.map((q) => X(q) + "," + Y(q)).join(" ")}"/>`));
+    P.forEach((p, i) => {
+      const lab = p.kind === "start" ? "출" : p.kind === "end" ? "도" : p.n, q = [p.lat, p.lng];
+      s += `<g data-k="${i}" class="svgpin"><circle cx="${X(q)}" cy="${Y(q)}" r="12" fill="${p.kind === "stop" ? "#5b3fb5" : "#333"}" stroke="#fff" stroke-width="2"/><text x="${X(q)}" y="${(+Y(q) + 4).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">${lab}</text></g>`;
+    });
+    s += "</svg>";
+    box.innerHTML = s + (msg ? `<div class="mapmsg">${esc(msg)}</div>` : "") + '<div class="svgpop" hidden></div>';
+    const pop = box.querySelector(".svgpop");
+    const show = (k) => { pop.innerHTML = popupHtml(P[k]); pop.hidden = false; bindPop(pop); };
+    box.querySelectorAll(".svgpin").forEach((g) => (g.onclick = () => show(+g.dataset.k)));
+    FOCUS = (i) => { const k = P.findIndex((p) => p.kind === "stop" && p.i === i); if (k >= 0) show(k); };
+  }
+  window.PatrolNav.mapLines = (date) => mapLines(mapPoints(DAYS.find((d) => d.date === date)));
+
   function firstLegHtml(L) {
     if (!L.first) return "";
     return L.first.lodge ? '<div class="leg">숙박지에서 출발(숙박지 이동은 계산 안 함)</div>' : `<div class="leg">${esc(L.first.label)} 출발 ↓ ${legHtml(L.first.v)}</div>`;
@@ -205,7 +319,16 @@
       ${day.return ? `<br>안동 복귀 예정 <b>${esc(day.return)}</b>` : ""}${legsSummary(L)}
       ${day.status && day.status !== "확정" ? `<br><span class="badge warn">${esc(day.status)}</span>` : ""}
       ${day.edited ? '<br><span class="badge warn">휴대폰에서 수정함 · 시각은 엑셀에서 다시 계산</span>' : ""}</div></div>`;
-    h += segs.map((s, k) => `<button class="btn primary wide" data-seg="${k}">하루 경로 네이버지도로 열기${segs.length > 1 ? ` (${k + 1}/${segs.length})` : ""}</button>`).join("");
+    // 메뉴(2026-12-12): 보라 = 이 앱 안의 지도, 초록 = 네이버지도 앱(실시간 길찾기)
+    h += `<div class="sec">지도 보기</div>
+      <button class="big mapc" id="openDayMap"><span class="ic">◎</span><span>하루 전체 동선 지도<small>${day.stops.length}곳 전부 한 화면에 · 번호·선 표시 · 경유지 제한 없음</small></span></button>
+      <div class="sec">네이버지도 앱 길찾기 (실시간 경로, 경유지 ${MAX_WAY}곳씩)</div>`;
+    if (segs.length === 1) h += `<button class="big navc" data-seg="0"><span class="ic">N</span><span>하루 경로 네이버지도로 열기<small>출발부터 도착까지 한 번에</small></span></button>`;
+    else {
+      const lab = segLabels(day);
+      h += `<div class="big navc static"><span class="ic">N</span><span>하루 경로 네이버지도로 열기<small>경유지 제한으로 ${segs.length}번에 나눠 엽니다</small></span></div>
+        <div class="segs">${segs.map((x, k) => `<button data-seg="${k}">${"①②③④⑤⑥⑦⑧⑨"[k] || k + 1} ${esc(lab[k])}</button>`).join("")}</div>`;
+    }
     h += firstLegHtml(L);
     day.stops.forEach((s, i) => {
       const dn = doneOn(s.id, day.date);
@@ -214,19 +337,20 @@
         <div>${day.edited ? '<span class="meta">예정 시각 없음(엑셀에서 다시 계산)</span>' : `<span class="time">${esc(s.start)}~${esc(s.end)}</span> 점검 · 도착 ${esc(s.arrive)}`}</div>
         <div class="addr">${esc(s.address)}</div>
         <div class="row">
-          <button class="btn" data-act="route" data-i="${i}">길찾기</button>
-          <button class="btn" data-act="place" data-i="${i}">지도</button>
-          <button class="btn" data-act="copy" data-i="${i}">주소 복사</button>
-          <button class="btn primary" data-act="rec" data-i="${i}">${dn ? "기록 추가" : "완료·기록"}</button>
+          <button class="btn bn" data-act="route" data-i="${i}">N 길찾기</button>
+          <button class="btn bm" data-act="place" data-i="${i}">◎ 지도</button>
+          <button class="btn bc" data-act="copy" data-i="${i}">주소 복사</button>
+          <button class="btn br" data-act="rec" data-i="${i}">✓ ${dn ? "기록 추가" : "완료·기록"}</button>
         </div></div>`;
       if (i < day.stops.length - 1) h += `<div class="leg">↓ ${legHtml(L.mid[i])}</div>`;
     });
     h += lastLegHtml(L);
     $("#day").innerHTML = h;
     $("#day").querySelectorAll("[data-seg]").forEach((b) => (b.onclick = () => openSegment(segs[+b.dataset.seg])));
+    $("#openDayMap").onclick = () => openDayMap(day.date);
     $("#day").querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => {
       const s = day.stops[+b.dataset.i];
-      ({ route: () => routeTo(s), place: () => showPlace(s), copy: () => copy(s.address), rec: () => openRecord(s, day.date) })[b.dataset.act]();
+      ({ route: () => routeTo(s), place: () => openDayMap(day.date, +b.dataset.i), copy: () => copy(s.address), rec: () => openRecord(s, day.date) })[b.dataset.act]();
     }));
   }
   function renderAll() {
@@ -472,6 +596,7 @@
     ["day", "all", "rec"].forEach((v) => ($("#view-" + v).hidden = v !== b.dataset.view));
   }));
   $("#q").addEventListener("input", renderAll);
+  $("#mapBack").onclick = closeDayMap;
   addEventListener("online", netState); addEventListener("offline", netState);
 
   (async () => {
