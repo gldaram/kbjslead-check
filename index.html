@@ -9,6 +9,7 @@
 <title>순회점검 일정표 (개인 업무용)</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -48,6 +49,7 @@
   </nav>
   <section id="view-day">
     <div class="dates" id="dates"></div>
+    <div class="editbar" id="editbar"></div>
     <div id="day"></div>
   </section>
   <section id="view-all" hidden>
@@ -81,6 +83,30 @@
     <div class="row">
       <button value="cancel" class="btn" formnovalidate>취소</button>
       <button value="save" class="btn primary" id="saveRec">저장(방문 완료)</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="mvDlg">
+  <form method="dialog" id="mvForm">
+    <h3 id="mvTitle"></h3>
+    <label>일정 있는 날 <select id="mvSel"></select></label>
+    <label>또는 새 날짜 <input id="mvNew" type="date"></label>
+    <p class="note">옮긴 날의 맨 끝에 붙습니다. 순서는 그날에서 ▲▼ 로 바꾸세요.</p>
+    <div class="row">
+      <button value="cancel" class="btn" formnovalidate>취소</button>
+      <button value="ok" class="btn primary">옮기기</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="pwDlg">
+  <form method="dialog" id="pwForm">
+    <h3>일정 보내기</h3>
+    <p class="note">보낼 파일을 암호화하려고 일정 열람 비밀번호를 한 번 더 받습니다. 비밀번호는 이 기기 밖으로 나가지 않습니다.</p>
+    <input id="pw2" class="masked" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="일정 열람 비밀번호">
+    <p class="err" id="pw2Err"></p>
+    <div class="row">
+      <button value="cancel" class="btn" formnovalidate>취소</button>
+      <button value="ok" class="btn primary">확인</button>
     </div>
   </form>
 </dialog>
