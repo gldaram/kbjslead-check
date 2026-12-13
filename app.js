@@ -199,6 +199,8 @@
   // 바탕: 오픈스트리트맵(키 없음, 인터넷 필요). 인터넷이 없거나 바탕을 못 받으면 좌표만으로 그린 그림.
   // 선: PC가 넣어 준 실제 도로 모양(paths). 없는 구간(휴대폰에서 새로 생긴 순서 등)은 점선 직선.
   const OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  // 전체 일정 동선 지도는 별도 페이지(2026-12-13): 게시 주소는 allmap.html, 파일 하나짜리는 같은 폴더의 순회점검_전체동선지도.html
+  const ALLMAP_URL = document.getElementById("embedded-data") ? "순회점검_전체동선지도.html" : "allmap.html";
   let LMAP = null;
   function mapPoints(day) {
     const P = [];
@@ -326,6 +328,7 @@
     // 메뉴(2026-12-12): 보라 = 이 앱 안의 지도, 초록 = 네이버지도 앱(실시간 길찾기)
     h += `<div class="sec">지도 보기</div>
       <button class="big mapc" id="openDayMap"><span class="ic">◎</span><span>하루 전체 동선 지도<small>${day.stops.length}곳 전부 한 화면에 · 번호·선 표시 · 경유지 제한 없음</small></span></button>
+      <a class="big allc" href="${ALLMAP_URL}"><span class="ic">▦</span><span>전체 일정 동선 지도 (별도 화면)<small>${DAYS.length}일 전부 한 지도에 · 날짜별 색 · PC에서도 같은 화면</small></span></a>
       <div class="sec">네이버지도 앱 길찾기 (실시간 경로, 경유지 ${MAX_WAY}곳씩)</div>`;
     if (segs.length === 1) h += `<button class="big navc" data-seg="0"><span class="ic">N</span><span>하루 경로 네이버지도로 열기<small>출발부터 도착까지 한 번에</small></span></button>`;
     else {
