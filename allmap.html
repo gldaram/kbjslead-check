@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#1f4e79">
+<meta name="description" content="경비지도사 순회점검 전체 일정 동선 지도(개인 업무용). 계정 로그인 페이지가 아니며, 입력한 비밀번호는 이 기기 안에서 일정 자료를 푸는 데만 쓰입니다.">
+<title>순회점검 전체 동선 지도 (개인 업무용)</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="leaflet.css">
+<style>
+:root { --c: #1f4e79; --bg: #f4f6f9; --line: #d9dee5; --txt: #1d232b; --sub: #5b6573; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; background: var(--bg); color: var(--txt); -webkit-text-size-adjust: 100%; }
+.top { background: var(--c); color: #fff; padding: 10px 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.top .t { font-size: 18px; font-weight: 700; }
+.top .sub { font-size: 13px; opacity: .9; flex: 1 1 260px; }
+.top a { color: #fff; font-size: 13px; border: 1px solid rgba(255,255,255,.6); border-radius: 8px; padding: 6px 10px; text-decoration: none; white-space: nowrap; }
+.lock { max-width: 460px; margin: 24px auto; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+.lock p { color: var(--sub); font-size: 14px; line-height: 1.55; margin: 0 0 12px; }
+.lock label { font-size: 14px; display: block; margin: 8px 0 4px; }
+.pwrow { display: flex; gap: 6px; }
+.pwrow input { flex: 1; min-width: 0; font-size: 17px; padding: 11px; border: 1px solid var(--line); border-radius: 8px; }
+.masked { -webkit-text-security: disc; }
+.btn { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 9px 12px; font-size: 14px; font-family: inherit; cursor: pointer; color: var(--txt); }
+.btn.primary { background: var(--c); color: #fff; border-color: var(--c); width: 100%; margin-top: 12px; font-size: 16px; padding: 12px; }
+.chk { font-size: 14px; color: var(--sub); display: block; margin-top: 10px; }
+.err { color: #b3261e; font-size: 14px; min-height: 1em; }
+.wrap { display: flex; flex-direction: column; }
+.mapcol { position: relative; padding: 10px; }
+#mapbox { height: 62vh; min-height: 320px; border-radius: 12px; background: #eef1ea; border: 1px solid var(--line); overflow: hidden; position: relative; }
+.chip { position: absolute; left: 20px; top: 20px; z-index: 500; background: #fff; border-radius: 8px; padding: 5px 9px; font-size: 13px; box-shadow: 0 1px 4px rgba(0,0,0,.25); pointer-events: none; max-width: calc(100% - 90px); }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--sub); margin: 8px 4px 0; align-items: center; }
+.legend i { display: inline-block; width: 22px; border-top: 4px solid #555; vertical-align: middle; margin-right: 4px; }
+.legend i.str { border-top: 3px dashed #555; }
+.side { padding: 0 10px 20px; }
+.ctl { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 6px; }
+.ctl .btn { padding: 7px 10px; font-size: 13px; }
+.ctl .btn.on { background: var(--c); color: #fff; border-color: var(--c); }
+.row { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 5px 0; font-size: 14px; cursor: pointer; }
+.row.on { box-shadow: 0 0 0 2px var(--c) inset; border-color: var(--c); }
+.row.off { opacity: .45; }
+.row .sw { flex: 0 0 16px; height: 16px; border-radius: 4px; }
+.row .sw.all { background: conic-gradient(#d7263d 0 25%, #1b998b 0 50%, #3a5bd9 0 75%, #f46036 0); }
+.row .nm { flex: 1; min-width: 0; }
+.row .m { font-size: 12px; color: var(--sub); }
+.row input { width: 18px; height: 18px; flex: 0 0 auto; }
+.stops { margin: 0 0 8px 34px; font-size: 13px; color: var(--sub); }
+.stops div { padding: 3px 0; cursor: pointer; }
+.stops b { display: inline-block; min-width: 20px; height: 20px; border-radius: 10px; color: #fff; text-align: center; font-size: 11px; line-height: 20px; margin-right: 6px; }
+.pin { width: 22px; height: 22px; border-radius: 11px; color: #fff; font-weight: 700; font-size: 11px; display: flex; align-items: center; justify-content: center; border: 1.5px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.pin.end { background: #333; }
+.mapmsg { position: absolute; left: 10px; right: 10px; top: 46px; background: #fff7e6; color: #8a5300; font-size: 13px; padding: 6px 9px; border-radius: 8px; }
+.svgpop { position: absolute; left: 10px; right: 10px; bottom: 10px; background: #fff; border-radius: 10px; padding: 10px 12px; font-size: 14px; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+.svgpin { cursor: pointer; }
+.small { font-size: 12px; color: var(--sub); }
+.note { font-size: 12.5px; color: var(--sub); margin: 6px 4px; line-height: 1.5; }
+.empty { padding: 30px; text-align: center; color: var(--sub); }
+/* PC·태블릿 가로: 지도 왼쪽, 날짜 목록 오른쪽 */
+@media (min-width: 900px) {
+  .wrap { flex-direction: row; height: calc(100vh - 52px); }
+  .mapcol { flex: 1; display: flex; flex-direction: column; }
+  #mapbox { flex: 1; height: auto; }
+  .side { flex: 0 0 360px; overflow-y: auto; padding: 10px 12px 20px 0; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="t">전체 일정 동선 지도</span>
+  <span class="sub" id="sub">자료를 여는 중…</span>
+  <a id="back" href="index.html">← 일정표</a>
+</header>
+
+<section id="lock" class="lock" hidden>
+  <p><b>개인 업무용 화면</b>입니다. 어떤 서비스의 로그인 화면도 아닙니다. 일정 자료는 이 페이지 안에 암호화되어 있고,
+    엑셀에서 정한 <b>일정 열람 비밀번호</b>로 이 기기 안에서만 풉니다(서버로 보내지 않음).</p>
+  <label for="pw">일정 열람 비밀번호</label>
+  <div class="pwrow">
+    <input id="pw" class="masked" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="엑셀에서 정한 일정 비밀번호">
+    <button id="pwShow" class="btn" type="button">보기</button>
+  </div>
+  <label class="chk"><input id="remember" type="checkbox"> 이 기기에서 기억하기</label>
+  <button id="unlock" class="btn primary" type="button">지도 열기</button>
+  <p class="err" id="lockErr"></p>
+</section>
+
+<main id="app" class="wrap" hidden>
+  <div class="mapcol">
+    <div id="mapbox"></div><div id="chip" class="chip"></div>
+    <div class="legend" id="legend"></div>
+  </div>
+  <div class="side">
+    <div class="ctl" id="ctl"></div>
+    <div id="list"></div>
+    <p class="note">선·이동값은 엑셀에서 만든 일정에 저장된 값만 씁니다(새로 조회하지 않음). 숙박지 이동은 계산하지 않습니다. 실제 교통과 다를 수 있습니다.</p>
+  </div>
+</main>
+
+<script src="leaflet.js"></script>
+<script src="allmap.js"></script>
+</body>
+</html>
