@@ -14,6 +14,7 @@
   const OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
   const COLORS = ["#d7263d", "#1b998b", "#3a5bd9", "#f46036", "#8e3ccb", "#2e8540", "#c2185b", "#0077b6", "#9c6644", "#e09f00", "#5c6b73", "#00a6a6"];
   const EMB = !!document.getElementById("embedded-data");
+  const FILE_MODE = location.protocol === "file:";
   let DATA = null, envelope = null, EDIT = null, G = [], MONTH = "", FOCUS = -1, LMAP = null, LAYERS = [];
   $("#back").href = EMB ? "순회점검_모바일.html" : "index.html";
 
@@ -149,6 +150,8 @@
     const allPts = V.flatMap((g) => g.pts);
     if (!allPts.length) { box.innerHTML = '<p class="empty">표시할 날짜가 없거나 좌표가 있는 지점이 없습니다.</p>'; return; }
     const fpts = FOCUS >= 0 && G[FOCUS].pts.length ? G[FOCUS].pts : allPts;
+    // 파일(file://)로 열면 오픈스트리트맵이 정책상 바탕 그림을 막는다(403 Access blocked, 2026-12-13 PC 크롬). 바탕 없이 그림으로.
+    if (FILE_MODE) { svg(box, V, "파일로 연 화면이라 바탕 지도를 쓸 수 없습니다(오픈스트리트맵 정책). 바탕 지도는 엑셀 [전체 동선 지도] 버튼이나 게시 주소로 여세요."); return; }
     if (window.L && navigator.onLine) {
       try {
         const m = window.L.map(box, { zoomControl: true });
