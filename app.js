@@ -1,9 +1,9 @@
 /* 순회점검 일정 – 휴대폰 화면
    - 일정 자료(data.enc.json)는 비밀번호로 암호화되어 있고 이 화면에서만 풉니다(PBKDF2-SHA256 + AES-GCM).
-   - 점검기록은 이 기기(IndexedDB)에만 저장되며, [기록 내보내기] CSV 로 엑셀에 옮깁니다.
+   - 점검기록은 이 기기(IndexedDB)에만 저장되며, [기록 내보내기] CSV 로 PC 프로그램에 옮깁니다.
    - 길찾기는 네이버지도 앱 URL Scheme(nmap://)을 사용합니다. 경유지는 최대 5곳.
    - 일정 수정(2026-12-12): 순서 바꾸기·다른 날로 옮기기는 이 기기에만 저장하고, [일정 보내기]로 암호화 파일을 만들어
-     엑셀 [휴대폰 기록 불러오기]로 옮깁니다. 엑셀에서 확인 후 [변경 반영]을 눌러야 일정이 바뀝니다. */
+     PC 프로그램 [휴대폰 파일 받기]로 옮깁니다. PC에서 확정하고 다시 올려야 일정이 바뀝니다. */
 (() => {
   "use strict";
   const $ = (s) => document.querySelector(s);
@@ -151,7 +151,7 @@
     return RECORDS.some((r) => r.vid === id && r.result !== "점검 못 함" && (!date || r.date === date)) || ((DATA.done[id] || []).some((d) => !date || d === date));
   }
 
-  // ---------- 구간 이동시간·거리(엑셀 이동시간 시트의 저장값만, 2026-12-12) ----------
+  // ---------- 구간 이동시간·거리(PC 프로그램에 저장된 이동시간의 저장값만, 2026-12-12) ----------
   const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분` : `${Math.round(m)}분`);
   const fmtKm = (k) => (k == null ? "" : ` · ${k.toFixed(1)}km`);
   function seg(a, b, fallback) {   // a·b = 코드. 저장값이 없으면 (수정 안 한 날만) 일정표 값, 그래도 없으면 null
@@ -324,7 +324,7 @@
       <div class="meta">출발: ${esc(day.from.name)} → ${day.lodging ? "숙박: " + esc(day.to.name) : "도착: " + esc(day.to.name)}
       ${day.return ? `<br>안동 복귀 예정 <b>${esc(day.return)}</b>` : ""}${legsSummary(L)}
       ${day.status && day.status !== "확정" ? `<br><span class="badge warn">${esc(day.status)}</span>` : ""}
-      ${day.edited ? '<br><span class="badge warn">휴대폰에서 수정함 · 시각은 엑셀에서 다시 계산</span>' : ""}</div></div>`;
+      ${day.edited ? '<br><span class="badge warn">휴대폰에서 수정함 · 시각은 PC에서 다시 계산</span>' : ""}</div></div>`;
     // 메뉴(2026-12-12): 보라 = 이 앱 안의 지도, 초록 = 네이버지도 앱(실시간 길찾기)
     h += `<div class="sec">지도 보기</div>
       <button class="big mapc" id="openDayMap"><span class="ic">◎</span><span>하루 전체 동선 지도<small>${day.stops.length}곳 전부 한 화면에 · 번호·선 표시 · 경유지 제한 없음</small></span></button>
@@ -341,7 +341,7 @@
       const dn = doneOn(s.id, day.date);
       h += `<div class="card ${dn ? "done" : ""}">
         <h3><span class="seq">${s.seq}</span>${esc(s.name)}${dn ? '<span class="badge">완료</span>' : ""}</h3>
-        <div>${day.edited ? '<span class="meta">예정 시각 없음(엑셀에서 다시 계산)</span>' : `<span class="time">${esc(s.start)}~${esc(s.end)}</span> 점검 · 도착 ${esc(s.arrive)}`}</div>
+        <div>${day.edited ? '<span class="meta">예정 시각 없음(PC에서 다시 계산)</span>' : `<span class="time">${esc(s.start)}~${esc(s.end)}</span> 점검 · 도착 ${esc(s.arrive)}`}</div>
         <div class="addr">${esc(s.address)}</div>
         <div class="row">
           <button class="btn bn" data-act="route" data-i="${i}">N 길찾기</button>
@@ -463,10 +463,10 @@
         ${old ? '<div class="small warnc">예전 일정에서 고친 내용입니다.</div>' : ""}
         <ul>${ch.map(changeLine).join("")}</ul>
         ${EDIT.sent ? `<div class="sentok"><b>✓ ${esc(EDIT.sentAt || "")} 보냄 · 휴대폰에서 할 일은 끝났습니다</b>
-          <ol><li>PC 엑셀 [휴대폰 기록 불러오기] → "찾았습니다" 창에서 [예]</li><li>변경 반영까지 자동 → 확인 창에서 [예]로 확정</li><li>이어서 [예]로 휴대폰 일정 만들기·올리기</li></ol>
+          <ol><li>PC 프로그램 [점검 기록] → [휴대폰 파일 받기]</li><li>바뀐 일정 확인 → 월간 일정에서 [일정 확정]</li><li>[점검 기록] → [휴대폰에 올리기]</li></ol>
           <span class="small">새 일정이 올라오면 이 상자는 자동으로 사라집니다. 그 전에는 휴대폰 화면이 '고친 일정'으로 보입니다.</span></div>
           <button class="btn" id="sendEdit">⇪ 다시 보내기(파일을 못 받았을 때)</button>`
-        : `<button class="big sendc" id="sendEdit"><span class="ic">⇪</span><span>수정한 ${ch.length}일 한 번에 PC로 보내기<small>공유 창에서 'Drive에 저장'(내 드라이브) → PC 엑셀 [휴대폰 기록 불러오기]가 자동으로 찾습니다</small></span></button>`}
+        : `<button class="big sendc" id="sendEdit"><span class="ic">⇪</span><span>수정한 ${ch.length}일 한 번에 PC로 보내기<small>공유 창에서 'Drive에 저장'(내 드라이브) → PC 프로그램 [휴대폰 파일 받기]가 자동으로 찾습니다</small></span></button>`}
         <div class="row"><button class="btn" id="editToggle">계속 수정</button><button class="btn" id="dropEdit">수정 취소</button></div></div>`;
     } else {
       h = `<button class="btn" id="editToggle">✎ 일정 수정</button>`;
@@ -479,7 +479,7 @@
   function renderDayEdit(day) {
     const others = DAYS.filter((d) => d.date !== day.date), L = dayLegs(day);
     let h = `<div class="dayhead"><h2>${fmtDate(day.date)} · 수정 중</h2>
-      <div class="meta">▲▼ 로 순서를 바꾸고, [다른 날로]로 옮깁니다. 방문 완료 지점은 바꿀 수 없습니다. 예정 시각은 엑셀에서 다시 계산합니다.${legsSummary(L)}</div></div>
+      <div class="meta">▲▼ 로 순서를 바꾸고, [다른 날로]로 옮깁니다. 방문 완료 지점은 바꿀 수 없습니다. 예정 시각은 PC에서 다시 계산합니다.${legsSummary(L)}</div></div>
       <button class="big mapc" id="editMap"><span class="ic">◎</span><span>고친 동선 지도로 보기<small>수정 후 순서대로 번호·선 표시${day.edited ? " · 회색 = 수정 전" : ""}</small></span></button>`;
     h += firstLegHtml(L);
     day.stops.forEach((s, i) => {
@@ -538,7 +538,7 @@
     }
     await navigator.share({ files: [file], title: name });
     await markSent(stamp);
-    toast(name + " 을(를) 보냈습니다. PC 엑셀 [휴대폰 기록 불러오기]에서 이 파일을 고르세요.", 5000);
+    toast(name + " 을(를) 보냈습니다. PC 프로그램 [휴대폰 파일 받기]를 누르세요.", 5000);
   }
   async function sendEdit() {
     const changes = editChanges();
@@ -590,7 +590,7 @@
     const r = { id, vid: recTarget.id, name: recTarget.name, date: f.date.value, start: f.start.value, end: f.end.value,
       result: f.result.value, memo: f.memo.value.trim(), version: DATA.version ?? "", created: new Date().toISOString(), exported: false };
     await idb.putRecord(r); RECORDS.push(r);
-    toast("저장했습니다. 엑셀로 옮기려면 [점검기록 → 기록 내보내기]"); renderAllViews();
+    toast("저장했습니다. PC로 옮기려면 [점검기록 → 기록 내보내기]"); renderAllViews();
   });
   function saveFile(file, name) {   // 공유 창이 없는 브라우저: 다운로드 폴더에 저장
     const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.style.display = "none";
@@ -607,7 +607,7 @@
   $("#exportRec").onclick = async () => {
     if (!RECORDS.length) return toast("내보낼 기록이 없습니다.");
     const text = recordsCsv();
-    const name = `점검기록_${today()}_${nowHM().replace(":", "")}.csv`;
+    const name = `patrol_record_${today().replace(/-/g, "")}${nowHM().replace(":", "")}.csv`;   // 영문 파일명: 일부 브라우저가 한글 이름을 "download" 로 바꿈
     const file = new File([text], name, { type: "text/csv" });
     try {
       if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: name });
