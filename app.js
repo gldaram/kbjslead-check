@@ -1,6 +1,7 @@
 /* 순회점검 일정 – 휴대폰 화면
    - 일정 자료(data.enc.json)는 비밀번호로 암호화되어 있고 이 화면에서만 풉니다(PBKDF2-SHA256 + AES-GCM).
-   - 점검기록은 이 기기(IndexedDB)에만 저장되며, [기록 내보내기] CSV 로 PC 프로그램에 옮깁니다.
+   - 점검기록은 이 기기(IndexedDB)에만 저장되며, [PC로 보내기]로 만든 파일로 PC 프로그램에 옮깁니다.
+   - 점검 사진은 줄여서 이 기기의 따로 둔 저장소(patrol-photos)에 두고, 보낼 때 휴대폰 비밀번호로 암호화합니다. 깃허브에는 올리지 않습니다.
    - 길찾기는 네이버지도 앱 URL Scheme(nmap://)을 사용합니다. 경유지는 최대 5곳.
    - 일정 수정(2026-12-12): 순서 바꾸기·다른 날로 옮기기는 이 기기에만 저장하고, [일정 보내기]로 암호화 파일을 만들어
      PC 프로그램 [휴대폰 파일 받기]로 옮깁니다. PC에서 확정하고 다시 올려야 일정이 바뀝니다. */
@@ -48,6 +49,56 @@
       }),
     };
   })();
+
+  // ---------- 점검 사진 저장소 ----------
+  // 기록 저장소(patrol)는 전체 지도 화면도 함께 열기 때문에 버전을 올리지 않고 따로 둔다. 한 장 = { id, rid(기록ID), blob, sent, draft }
+  const pics = (() => {
+    let dbp = null;
+    const open = () => dbp || (dbp = new Promise((res, rej) => {
+      const q = indexedDB.open("patrol-photos", 1);
+      q.onupgradeneeded = () => q.result.createObjectStore("photos", { keyPath: "id" });
+      q.onsuccess = () => res(q.result); q.onerror = () => { dbp = null; rej(q.error); };
+    }));
+    async function tx(mode, fn) {
+      const db = await open();
+      return new Promise((res, rej) => {
+        const t = db.transaction("photos", mode), out = fn(t.objectStore("photos"));
+        t.oncomplete = () => res(out && out.result); t.onerror = t.onabort = () => rej(t.error || new Error("저장 공간이 부족합니다."));
+      });
+    }
+    return { all: () => tx("readonly", (s) => s.getAll()), put: (x) => tx("readwrite", (s) => s.put(x)),
+      del: (ids) => tx("readwrite", (s) => { ids.forEach((i) => s.delete(i)); }) };
+  })();
+  let PHOTOS = [];
+  const urls = new Map();
+  const urlOf = (p) => urls.get(p.id) || urls.set(p.id, URL.createObjectURL(p.blob)).get(p.id);
+  const photosOf = (rid) => PHOTOS.filter((p) => p.rid === rid);
+  async function dropPhotos(list) {
+    const ids = list.map((p) => p.id);
+    await pics.del(ids);
+    PHOTOS = PHOTOS.filter((p) => !ids.includes(p.id));
+    ids.forEach((i) => { if (urls.has(i)) { URL.revokeObjectURL(urls.get(i)); urls.delete(i); } });
+  }
+  async function shrink(file) {   // 긴 쪽 1600점 JPEG. 다시 그리므로 찍은 위치 같은 사진 속 정보는 빠진다
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      return await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("사진을 줄이지 못했습니다."))), "image/jpeg", 0.8));
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function addPhotos(rid, files, draft) {
+    let bad = 0;
+    for (const f of files) {
+      try {
+        const p = { id: rid + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), rid, blob: await shrink(f), sent: false, draft };
+        await pics.put(p); PHOTOS.push(p);
+      } catch (err) { bad++; }
+    }
+    if (bad) toast(`사진 ${bad}장을 저장하지 못했습니다. 저장 공간을 확인하거나 다른 사진을 골라 주세요.`, 5000);
+  }
 
   // ---------- 암호 ----------
   const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -377,10 +428,42 @@
   }
   function renderRecs() {
     const a = [...RECORDS].sort((x, y) => (y.created > x.created ? 1 : -1));
-    $("#recs").innerHTML = a.map((r) => `<div class="card"><h3>${esc(r.name)}</h3>
-      <div class="meta">${esc(r.date)} ${esc(r.start)}~${esc(r.end)} · ${esc(r.result)} ${r.exported ? '<span class="badge">내보냄</span>' : '<span class="badge warn">미전송</span>'}</div>
-      <div class="addr">${esc(r.memo)}</div></div>`).join("") || '<p class="empty">아직 기록이 없습니다.</p>';
+    $("#recs").innerHTML = a.map((r) => {
+      const mine = photosOf(r.id), left = !r.exported || mine.some((p) => !p.sent);
+      return `<div class="card"><h3>${esc(r.name)}</h3>
+      <div class="meta">${esc(r.date)} ${esc(r.start)}~${esc(r.end)} · ${esc(r.result)} ${left ? '<span class="badge warn">미전송</span>' : '<span class="badge">내보냄</span>'}</div>
+      <div class="addr">${esc(r.memo)}</div>
+      <div class="shots">${mine.map((p) => `<img src="${urlOf(p)}" data-p="${p.id}" alt="점검 사진" loading="lazy">`).join("")}</div>
+      <div class="row"><button class="btn bc" data-add="${esc(r.id)}">＋ 사진 추가</button></div></div>`;
+    }).join("") || '<p class="empty">아직 기록이 없습니다.</p>';
+    $("#recs").querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => { addTo = b.dataset.add; $("#moreIn").click(); }));
+    $("#recs").querySelectorAll("img").forEach((x) => (x.onclick = () => showPhoto(x.dataset.p)));
+    const recs = RECORDS.filter((r) => !r.exported).length, shots = PHOTOS.filter((p) => !p.sent && !p.draft).length, sent = PHOTOS.filter((p) => p.sent).length;
+    $("#left").textContent = recs || shots ? `아직 보내지 않은 기록 ${recs}건, 사진 ${shots}장` : RECORDS.length ? "모두 보냈습니다. 파일을 못 받았으면 다시 보낼 수 있습니다." : "";
+    $("#sendWhat").textContent = shots ? "기록과 사진 함께 보내기" : "기록 보내기";
+    $("#sentPhotos").hidden = !sent;
+    $("#sentCount").textContent = `보낸 사진 ${sent}장이 휴대폰에 남아 있습니다.`;
   }
+  let addTo = null;
+  $("#moreIn").onchange = async (e) => {
+    const files = [...e.target.files]; e.target.value = "";
+    if (files.length) { toast("사진을 저장하는 중입니다."); await addPhotos(addTo, files, false); renderRecs(); }
+  };
+  let shown = null;
+  function showPhoto(id) { shown = PHOTOS.find((p) => p.id === id); $("#photoBig").src = urlOf(shown); $("#photoDlg").showModal(); }
+  $("#photoDrop").onclick = async () => {
+    if (!confirm("이 사진을 휴대폰에서 지울까요?" + (shown.sent ? " PC로 보낸 사진은 PC에 남습니다." : " 아직 PC로 보내지 않은 사진이라 되살릴 수 없습니다."))) return;
+    await dropPhotos([shown]); $("#photoDlg").close(); renderRecs(); renderShots();
+  };
+  $("#dropSent").onclick = async () => {
+    const list = PHOTOS.filter((p) => p.sent);
+    if (!confirm(`보낸 사진 ${list.length}장을 휴대폰에서 지울까요? PC의 점검 기록에서 사진이 보이는지 먼저 확인해 주세요. 지운 뒤에는 다시 보낼 수 없습니다.`)) return;
+    await dropPhotos(list); renderRecs();
+  };
+  $("#resend").onclick = async () => {
+    for (const p of PHOTOS.filter((x) => x.sent)) { p.sent = false; await pics.put(p); }
+    renderRecs(); toast("[기록과 사진 함께 보내기]를 다시 눌러 주세요.");
+  };
   function renderAllViews() { DAYS = viewDays(); renderDates(); renderDay(); renderAll(); renderRecs(); }
 
   // ---------- 일정 수정(순서 바꾸기·다른 날로 옮기기) ----------
@@ -529,16 +612,26 @@
   // 보내기(2026-12-12 수정): 안드로이드 공유 창은 JSON 형식을 받지 않거나, 계산이 길어 '누른 직후'가 지나면 거절함.
   //  → 파일 형식을 text/plain(.json 이름 유지)으로, 거절되면 [공유 창 열기]/[파일로 저장] 선택 창을 띄움(새로 누르면 다시 허용됨)
   let PENDING = null;
-  async function markSent(stamp) { EDIT.sent = true; EDIT.sentAt = stamp; await idb.set("edit", EDIT); renderDay(); }
+  async function editSent(stamp) { EDIT.sent = true; EDIT.sentAt = stamp; await idb.set("edit", EDIT); renderDay(); }
   async function trySend(how) {
-    const { file, name, stamp } = PENDING;
+    const { file, name, done } = PENDING;
     if (how === "save") {
-      saveFile(file, name); await markSent(stamp);
+      saveFile(file, name); await done();
       return toast(`${name} 을(를) 휴대폰 '다운로드' 폴더에 저장했습니다. 구글 드라이브 앱에서 '업로드'로 내 드라이브에 올리세요(카카오톡 첨부도 됨).`, 6000);
     }
     await navigator.share({ files: [file], title: name });
-    await markSent(stamp);
+    await done();
     toast(name + " 을(를) 보냈습니다. PC 프로그램 [휴대폰 파일 받기]를 누르세요.", 5000);
+  }
+  async function sendFile(file, name, done) {
+    PENDING = { file, name, done };
+    if (!(navigator.canShare && navigator.canShare({ files: [file] }))) return trySend("save");
+    try { await trySend("share"); }
+    catch (err) {
+      if (err && err.name === "AbortError") return;   // 사용자가 공유 창을 닫음
+      $("#shareMsg").textContent = `파일(${name})은 준비됐습니다. 아래에서 보낼 방법을 골라 주세요.` + (err && err.message ? ` (참고: ${err.message})` : "");
+      $("#shareDlg").showModal();
+    }
   }
   async function sendEdit() {
     const changes = editChanges();
@@ -551,15 +644,7 @@
       const env = await encryptWith(key, payload);
       const name = `patrol_edit_${stamp.replace(/[-: ]/g, "").slice(0, 12)}.json`;   // 영문 파일명: 일부 브라우저가 한글 이름을 "download" 로 바꿈
       const file = new File([JSON.stringify(env)], name, { type: "text/plain" });
-      PENDING = { file, name, stamp };
-      const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
-      if (!canShare) return trySend("save");
-      try { await trySend("share"); }
-      catch (err) {
-        if (err && err.name === "AbortError") return;   // 사용자가 공유 창을 닫음
-        $("#shareMsg").textContent = `파일(${name})은 준비됐습니다. 아래에서 보낼 방법을 골라 주세요.` + (err && err.message ? ` (참고: ${err.message})` : "");
-        $("#shareDlg").showModal();
-      }
+      await sendFile(file, name, () => editSent(stamp));
     } catch (err) { if (err && err.name !== "AbortError") toast("보내기 실패: " + (err.message || err)); }
   }
   $("#shareOpen").onclick = async () => {
@@ -575,22 +660,63 @@
   }
 
   // ---------- 점검기록 ----------
-  let recTarget = null;
+  let recTarget = null, recId = null;
+  const FORM = ["date", "start", "end", "result", "memo"];
+  function newId() { return "M" + new Date().toISOString().replace(/\D/g, "").slice(0, 14) + "-" + Math.random().toString(36).slice(2, 6); }
   function openRecord(stop, date) {
-    recTarget = stop;
+    recTarget = stop; recId = newId();
     const f = $("#recForm");
     $("#dlgTitle").textContent = stop.name;
     f.date.value = date || today(); f.start.value = stop.start || ""; f.end.value = stop.end || nowHM(); f.result.value = "이상 없음"; f.memo.value = "";
-    $("#dlg").showModal();
+    renderShots(); $("#dlg").showModal();
   }
+  function renderShots() {
+    const mine = photosOf(recId);
+    $("#shotCount").textContent = mine.length ? `사진 ${mine.length}장` : "사진";
+    $("#shots").innerHTML = mine.map((p) => `<img src="${urlOf(p)}" data-p="${p.id}" alt="점검 사진" loading="lazy">`).join("");
+    $("#shots").querySelectorAll("img").forEach((x) => (x.onclick = () => showPhoto(x.dataset.p)));
+  }
+  // 카메라를 여는 동안 안드로이드가 화면을 닫는 일이 있어, 적던 내용을 먼저 저장해 두었다가 다시 열 때 이어서 적는다.
+  async function keepDraft() {
+    const f = $("#recForm");
+    await idb.set("recDraft", { id: recId, target: { id: recTarget.id, name: recTarget.name }, v: Object.fromEntries(FORM.map((k) => [k, f[k].value])) });
+  }
+  async function endDraft() { await idb.del("recDraft"); }
+  async function resumeDraft() {
+    const d = await idb.get("recDraft").catch(() => null);
+    const lost = PHOTOS.filter((p) => p.draft && !(d && p.rid === d.id));
+    if (lost.length) await dropPhotos(lost);
+    if (!d) return;
+    recTarget = d.target; recId = d.id;
+    const f = $("#recForm");
+    $("#dlgTitle").textContent = d.target.name; FORM.forEach((k) => (f[k].value = d.v[k]));
+    renderShots(); $("#dlg").showModal(); toast("적던 기록을 이어서 엽니다.");
+  }
+  $("#shoot").onclick = () => { keepDraft(); $("#shootIn").click(); };
+  $("#album").onclick = () => { keepDraft(); $("#albumIn").click(); };
+  for (const x of ["#shootIn", "#albumIn"]) $(x).onchange = async (e) => {
+    const files = [...e.target.files], rid = recId; e.target.value = "";
+    if (!files.length) return;
+    $("#saveRec").disabled = true; $("#shotCount").textContent = "사진을 줄이는 중";
+    try { await addPhotos(rid, files, true); } finally { $("#saveRec").disabled = false; renderShots(); }
+  };
+  async function cancelRecord() { const mine = photosOf(recId).filter((p) => p.draft); if (mine.length) await dropPhotos(mine); await endDraft(); }
+  $("#dlg").addEventListener("cancel", (e) => {   // 뒤로 가기
+    if (photosOf(recId).length && !confirm("적던 기록과 찍은 사진을 버릴까요?")) return e.preventDefault();
+    cancelRecord();
+  });
   $("#recForm").addEventListener("submit", async (e) => {
-    if (e.submitter && e.submitter.value !== "save") return;
+    if (e.submitter && e.submitter.value !== "save") {
+      if (photosOf(recId).length && !confirm("적던 기록과 찍은 사진을 버릴까요?")) return e.preventDefault();
+      return cancelRecord();
+    }
     const f = e.target;
-    const id = "M" + new Date().toISOString().replace(/\D/g, "").slice(0, 14) + "-" + Math.random().toString(36).slice(2, 6);
-    const r = { id, vid: recTarget.id, name: recTarget.name, date: f.date.value, start: f.start.value, end: f.end.value,
+    const r = { id: recId, vid: recTarget.id, name: recTarget.name, date: f.date.value, start: f.start.value, end: f.end.value,
       result: f.result.value, memo: f.memo.value.trim(), version: DATA.version ?? "", created: new Date().toISOString(), exported: false };
     await idb.putRecord(r); RECORDS.push(r);
-    toast("저장했습니다. PC로 옮기려면 [점검기록 → 기록 내보내기]"); renderAllViews();
+    for (const p of photosOf(r.id)) { p.draft = false; await pics.put(p); }
+    await endDraft();
+    toast("저장했습니다. PC로 옮기려면 [점검기록 → 보내기]"); renderAllViews();
   });
   function saveFile(file, name) {   // 공유 창이 없는 브라우저: 다운로드 폴더에 저장
     const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.style.display = "none";
@@ -604,17 +730,36 @@
     return "\ufeff" + [head, ...rows].map((a) => a.map(csvCell).join(",")).join("\r\n") + "\r\n";
   }
   window.PatrolNav.recordsCsv = recordsCsv;
+  const MOST = 24 * 1024 * 1024;   // 한 번에 보낼 사진. 공유 창은 50MB가 넘는 파일을 받지 않는다
+  async function photoFile(key, list) {
+    const seal = async (data) => {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      return { iv: b64e(iv), ct: b64e(new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, data))) };
+    };
+    const about = await seal(new TextEncoder().encode(JSON.stringify({ records: recordsCsv(), photos: list.map((p) => ({ id: p.id, rid: p.rid })) })));
+    const photos = [];
+    for (const p of list) photos.push(await seal(await p.blob.arrayBuffer()));
+    return JSON.stringify({ format: "patrol-photos", v: 1, iter: envelope.iter, salt: envelope.salt, about, photos });
+  }
   $("#exportRec").onclick = async () => {
-    if (!RECORDS.length) return toast("내보낼 기록이 없습니다.");
-    const text = recordsCsv();
-    const name = `patrol_record_${today().replace(/-/g, "")}${nowHM().replace(":", "")}.csv`;   // 영문 파일명: 일부 브라우저가 한글 이름을 "download" 로 바꿈
-    const file = new File([text], name, { type: "text/csv" });
+    if (!RECORDS.length) return toast("보낼 기록이 없습니다.");
+    const sending = [...RECORDS], waiting = PHOTOS.filter((p) => !p.sent && !p.draft), list = [];
+    let size = 0;
+    for (const p of waiting) { if (list.length && size + p.blob.size > MOST) break; list.push(p); size += p.blob.size; }
+    const done = async () => {
+      for (const r of sending) { r.exported = true; await idb.putRecord(r); }
+      for (const p of list) { p.sent = true; await pics.put(p); }
+      renderRecs();
+      if (list.length < waiting.length) setTimeout(() => alert(`사진이 많아 ${list.length}장만 먼저 보냈습니다. 보내기를 한 번 더 눌러 남은 ${waiting.length - list.length}장을 보내 주세요.`), 300);
+    };
+    const stamp = today().replace(/-/g, "") + nowHM().replace(":", "") + String(new Date().getSeconds()).padStart(2, "0");
     try {
-      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: name });
-      else saveFile(file, name);
-      for (const r of RECORDS) { r.exported = true; await idb.putRecord(r); }
-      renderRecs(); toast(name + " 을(를) 만들었습니다.");
-    } catch (err) { if (err && err.name !== "AbortError") toast("내보내기 실패: " + err.message); }
+      if (!list.length) return await sendFile(new File([recordsCsv()], `patrol_record_${stamp}.csv`, { type: "text/csv" }), `patrol_record_${stamp}.csv`, done);
+      const key = await getEncKey();
+      if (!key) return;
+      const name = `patrol_photo_${stamp}.json`;   // 형식은 일정 보내기와 같이 text/plain 이어야 안드로이드 공유 창이 받는다
+      await sendFile(new File([await photoFile(key, list)], name, { type: "text/plain" }), name, done);
+    } catch (err) { if (err && err.name !== "AbortError") toast("보내기 실패: " + (err.message || err)); }
   };
 
   // ---------- 시작 ----------
@@ -626,6 +771,7 @@
     const t = today();
     CUR = (DAYS.find((d) => d.date >= t) || DAYS[DAYS.length - 1] || {}).date;
     renderAllViews();
+    resumeDraft();
   }
   async function tryRemembered() {
     const saved = await idb.get("key");
@@ -664,6 +810,7 @@
     }
     try { envelope = await loadEnvelope(); } catch (e) { $("#sub").textContent = e.message + " – 처음 한 번은 인터넷 연결이 필요합니다."; return; }
     RECORDS = (await idb.allRecords()) || [];
+    PHOTOS = (await pics.all().catch(() => [])) || [];
     EDIT = (await idb.get("edit")) || null;
     // 이미 보낸 수정은 새 일정이 올라오면 자동으로 정리(PC에서 반영된 새 일정이 기준이 됨)
     if (EDIT && envelope && EDIT.build !== envelope.iv && EDIT.sent) { EDIT = null; await idb.del("edit"); }
