@@ -65,11 +65,15 @@
     <div id="all"></div>
   </section>
   <section id="view-rec" hidden>
-    <p class="note">휴대폰에 저장된 기록입니다. [기록 내보내기]로 파일을 만든 뒤 PC 프로그램 [휴대폰 파일 받기]로 반영하세요. 같은 기록은 두 번 들어가지 않습니다.</p>
+    <p class="note">휴대폰에 저장된 기록입니다. 아래 단추로 '내 드라이브'에 저장한 뒤 PC 프로그램에서 [휴대폰 파일 받기]를 누르세요. 같은 기록은 두 번 들어가지 않습니다.</p>
     <div class="row">
-      <button id="exportRec" class="btn primary">기록 내보내기(CSV)</button>
-      <button id="lockNow" class="btn">잠그기</button>
+      <button id="exportRec" class="big sendc"><span class="ic">⇪</span><span><span id="sendWhat">기록 보내기</span><small>공유 창에서 'Drive에 저장'(내 드라이브) 추천</small></span></button>
     </div>
+    <p class="note" id="left"></p>
+    <div class="note" id="sentPhotos" hidden><span id="sentCount"></span>
+      <div class="row"><button id="resend" class="btn">다시 보내기</button><button id="dropSent" class="btn">휴대폰에서 지우기</button></div></div>
+    <div class="row"><button id="lockNow" class="btn">잠그기</button></div>
+    <input type="file" id="moreIn" accept="image/*" multiple hidden>
     <div id="recs"></div>
   </section>
 </main>
@@ -87,7 +91,11 @@
         <option>이상 없음</option><option>지적사항 있음</option><option>점검 못 함</option>
       </select>
     </label>
-    <label>특이사항 <textarea name="memo" rows="4"></textarea></label>
+    <label>특이사항 <textarea name="memo" rows="3"></textarea></label>
+    <div class="shothead" id="shotCount">사진</div>
+    <div class="shots" id="shots"></div>
+    <div class="row"><button type="button" class="btn bm" id="shoot">사진 찍기</button><button type="button" class="btn bc" id="album">앨범에서 고르기</button></div>
+    <input type="file" id="shootIn" accept="image/*" capture="environment" hidden><input type="file" id="albumIn" accept="image/*" multiple hidden>
     <div class="row">
       <button value="cancel" class="btn" formnovalidate>취소</button>
       <button value="save" class="btn primary" id="saveRec">저장(방문 완료)</button>
@@ -117,6 +125,9 @@
       <button value="ok" class="btn primary">확인</button>
     </div>
   </form>
+</dialog>
+<dialog id="photoDlg">
+  <form method="dialog"><img id="photoBig" alt="점검 사진"><div class="row"><button type="button" class="btn" id="photoDrop">사진 지우기</button><button class="btn primary">닫기</button></div></form>
 </dialog>
 <dialog id="shareDlg">
   <form method="dialog">
